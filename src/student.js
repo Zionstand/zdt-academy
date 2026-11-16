@@ -1,0 +1,235 @@
+// Learner-facing pages: catalog, course, lesson player, dashboard, auth.
+import { esc, redirect } from "../../../shared/html.js";
+import * as A from "../../../shared/auth.js";
+import { renderMarkdown } from "../../../shared/markdown.js";
+import { render, csrf, videoEmbed, ngn, nonce } from "./ui.js";
+
+const isStaff = (s) => !!s && (s.user.role === "admin" || s.user.role === "instructor");
+const safeNext = (n) => (typeof n === "string" && /^\/[^/\\]/.test(n) ? n : "/dashboard");
+const iters = (env) => Number(env.AUTH_ITERATIONS) || A.DEFAULT_ITERATIONS;
+export const audit = (env, uid, action, detail = "") => env.DB.prepare("INSERT INTO audit (user_id, action, detail) VALUES (?, ?, ?)").bind(uid, action, String(detail).slice(0, 300)).run().catch(() => {});
+const noCookie = (res) => res;
+
+async function curriculum(env, courseId) {
+  const { results: mods } = await env.DB.prepare("SELECT id, title FROM modules WHERE course_id = ? ORDER BY position, id").bind(courseId).all();
+  const { results: les } = await env.DB.prepare("SELECT id, module_id, title, free_preview, duration_min FROM lessons WHERE course_id = ? ORDER BY position, id").bind(courseId).all();
+  return mods.map((m) => ({ ...m, lessons: les.filter((l) => l.module_id === m.id) }));
+}
+
+async function enrolled(env, session, courseId) {
+  if (!session) return false;
+  if (isStaff(session)) return true;
+  return !!(await env.DB.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ?").bind(session.user.id, courseId).first());
+}
+
+const courseCover = (c) => `<div class="cover">${c.cover ? `<img src="${esc(c.cover)}" alt="" loading="lazy" width="640" height="360">` : esc(c.title)}</div>`;
+
+// ---------- catalog ----------
+export async function catalog(env, ctx) {
+  const { results } = await env.DB.prepare("SELECT c.*, (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS lessons FROM courses c WHERE status = 'published' ORDER BY position, id").all();
+  const cards = results.length
+    ? `<div class="grid g3">${results.map((c) => `<a class="card" href="/courses/${esc(c.slug)}">${courseCover(c)}<div class="row"><span class="pill ${c.price_ngn ? "paid" : "free"}">${c.price_ngn ? "Paid" : "Free"}</span><span class="pill">${esc(c.level)}</span></div><h3 style="margin:10px 0 6px">${esc(c.title)}</h3><p class="muted" style="flex:1">${esc(c.summary)}</p><div class="row sb" style="margin-top:14px"><span class="small muted">${c.lessons} lesson${c.lessons === 1 ? "" : "s"}</span><span class="price">${ngn(c.price_ngn)}</span></div></a>`).join("")}</div>`
+    : `<div class="card" style="text-align:center;padding:48px"><h3>Courses are on the way</h3><p class="muted" style="margin:8px 0 18px">We are preparing the first lessons. Check back soon.</p><a class="btn" href="https://zionstand.com/academy/#waitlist">Join the waitlist</a></div>`;
+  const body = `<section class="hero"><div class="wrap"><span class="eyebrow" style="color:var(--red-hi)">Zionstand Academy</span><h1>Learn what we do for clients.</h1><p>Practical courses on AI, automation and digital operations, taught from real client work. Free and paid lessons in video and text.</p></div></section><section class="section"><div class="wrap">${cards}</div></section>`;
+  return render({ ...ctx, title: "Zionstand Academy", body });
+}
+
+// ---------- course ----------
+export async function coursePage(env, ctx, slug) {
+  const c = await env.DB.prepare("SELECT * FROM courses WHERE slug = ?").bind(slug).first();
+  if (!c || (c.status !== "published" && !isStaff(ctx.session))) return notFound(ctx);
+  const curr = await curriculum(env, c.id);
+  const has = await enrolled(env, ctx.session, c.id);
+  const done = new Set();
+  if (ctx.session) {
+    const { results } = await env.DB.prepare("SELECT p.lesson_id FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = ? AND l.course_id = ?").bind(ctx.session.user.id, c.id).all();
+    results.forEach((r) => done.add(r.lesson_id));
+  }
+  const all = curr.flatMap((m) => m.lessons);
+  const next = all.find((l) => !done.has(l.id)) || all[0];
+  let cta;
+  if (has && next) cta = `<a class="btn" href="/learn/${esc(c.slug)}/${next.id}">${done.size ? "Continue learning" : "Start course"}</a>`;
+  else if (c.price_ngn > 0) cta = `<p class="price" style="margin-bottom:10px">${ngn(c.price_ngn)}</p><a class="btn" href="https://zionstand.com/contact/">Request access</a><p class="small muted" style="margin-top:8px">Online payment is coming. For now we enrol you after a quick conversation.${ctx.session ? "" : " <a href='/signup'>Create a free account</a> first so we can add you."}</p>`;
+  else if (!ctx.session) cta = `<a class="btn" href="/signup?next=${encodeURIComponent("/courses/" + c.slug)}">Sign up to start, free</a><p class="small muted" style="margin-top:8px">Already have an account? <a href="/login?next=${encodeURIComponent("/courses/" + c.slug)}">Log in</a></p>`;
+  else cta = `<form method="post" action="/courses/${esc(c.slug)}/enroll">${csrf(ctx.session)}<button class="btn" type="submit">Start course, free</button></form>`;
+  const syll = curr.map((m) => `<div style="margin-bottom:18px"><h3 style="font-size:1.05rem">${esc(m.title)}</h3><ul style="list-style:none;padding:0;margin-top:8px">${m.lessons.map((l) => `<li style="padding:8px 0;border-bottom:1px solid #eee8dc" class="row sb"><span>${done.has(l.id) ? "&#10003; " : ""}${has || l.free_preview ? `<a href="/learn/${esc(c.slug)}/${l.id}" style="text-decoration:none;color:inherit">${esc(l.title)}</a>` : esc(l.title)}</span><span class="small muted">${l.free_preview && !has ? "Free preview" : l.duration_min ? l.duration_min + " min" : ""}${!has && !l.free_preview ? " &#128274;" : ""}</span></li>`).join("")}</ul></div>`).join("");
+  const pct = all.length ? Math.round((done.size / all.length) * 100) : 0;
+  const body = `<section class="hero"><div class="wrap"><span class="eyebrow" style="color:var(--red-hi)">${esc(c.level)}${c.status !== "published" ? " &middot; DRAFT (staff only)" : ""}</span><h1>${esc(c.title)}</h1><p>${esc(c.summary)}</p></div></section>
+<section class="section"><div class="wrap split"><div><div class="prose">${renderMarkdown(c.description_md)}</div><h2 style="margin:36px 0 12px">Curriculum</h2>${syll || '<p class="muted">Lessons are being added.</p>'}</div>
+<aside class="card" style="position:sticky;top:84px">${courseCover(c)}${has && all.length ? `<div class="bar" style="margin-bottom:6px"><i style="width:${pct}%"></i></div><p class="small muted" style="margin-bottom:14px">${pct}% complete</p>` : ""}${cta}<p class="small muted" style="margin-top:14px">${all.length} lesson${all.length === 1 ? "" : "s"} &middot; ${esc(c.level)}</p></aside></div></section>`;
+  return render({ ...ctx, title: `${c.title} | Zionstand Academy`, desc: c.summary, body, robots: c.status === "published" ? "" : "noindex" });
+}
+
+export async function enroll(env, ctx, slug) {
+  const c = await env.DB.prepare("SELECT id, price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(slug).first();
+  if (!c) return notFound(ctx);
+  if (c.price_ngn > 0) return redirect(`/courses/${slug}`);
+  await env.DB.prepare("INSERT OR IGNORE INTO enrollments (user_id, course_id, source) VALUES (?, ?, 'free')").bind(ctx.session.user.id, c.id).run();
+  const first = await env.DB.prepare("SELECT id FROM lessons WHERE course_id = ? ORDER BY (SELECT position FROM modules m WHERE m.id = lessons.module_id), position, id LIMIT 1").bind(c.id).first();
+  return redirect(first ? `/learn/${slug}/${first.id}` : `/courses/${slug}`);
+}
+
+// ---------- lesson ----------
+export async function lessonPage(env, ctx, slug, lessonId) {
+  const c = await env.DB.prepare("SELECT * FROM courses WHERE slug = ?").bind(slug).first();
+  if (!c || (c.status !== "published" && !isStaff(ctx.session))) return notFound(ctx);
+  const lesson = await env.DB.prepare("SELECT * FROM lessons WHERE id = ? AND course_id = ?").bind(lessonId, c.id).first();
+  if (!lesson) return notFound(ctx);
+  const has = await enrolled(env, ctx.session, c.id);
+  if (!has && !lesson.free_preview) {
+    if (!ctx.session) return redirect(`/login?next=${encodeURIComponent(`/learn/${slug}/${lessonId}`)}`);
+    return redirect(`/courses/${slug}`);
+  }
+  const curr = await curriculum(env, c.id);
+  const flat = curr.flatMap((m) => m.lessons);
+  const i = flat.findIndex((l) => l.id === lesson.id);
+  const prev = flat[i - 1], next = flat[i + 1];
+  const done = new Set();
+  if (ctx.session) {
+    const { results } = await env.DB.prepare("SELECT p.lesson_id FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = ? AND l.course_id = ?").bind(ctx.session.user.id, c.id).all();
+    results.forEach((r) => done.add(r.lesson_id));
+  }
+  const side = curr.map((m) => `<h4>${esc(m.title)}</h4>${m.lessons.map((l) => `<a href="/learn/${esc(slug)}/${l.id}" class="${l.id === lesson.id ? "on" : ""}"${l.id === lesson.id ? ' aria-current="page"' : ""}><span class="tick">${done.has(l.id) ? "&#10003;" : ""}</span>${esc(l.title)}</a>`).join("")}`).join("");
+  const isDone = done.has(lesson.id);
+  const complete = has && ctx.session
+    ? `<form method="post" action="/learn/${esc(slug)}/${lesson.id}/complete" style="display:inline">${csrf(ctx.session)}<button class="btn ${isDone ? "sec" : ""}" type="submit">${isDone ? "Completed. Undo" : "Mark complete"}</button></form>`
+    : `<a class="btn" href="/courses/${esc(slug)}">Enrol to track progress</a>`;
+  const body = `<section class="section"><div class="wrap"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><div class="lesson-layout" style="margin-top:14px"><nav class="syll" aria-label="Course lessons">${side}</nav><article><h1 style="font-size:clamp(1.6rem,3.4vw,2.4rem);margin-bottom:18px">${esc(lesson.title)}</h1>${videoEmbed(lesson.video_url)}<div class="prose">${renderMarkdown(lesson.body_md)}</div><div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #e6e0d6"><div>${prev && (has || prev.free_preview) ? `<a class="btn sec sm" href="/learn/${esc(slug)}/${prev.id}">&larr; Previous</a>` : ""}</div><div class="row">${complete}${next && (has || next.free_preview) ? `<a class="btn sm" href="/learn/${esc(slug)}/${next.id}">Next &rarr;</a>` : ""}</div></div></article></div></div></section>`;
+  return render({ ...ctx, title: `${lesson.title} | ${c.title}`, body, desc: c.summary });
+}
+
+export async function toggleComplete(env, ctx, slug, lessonId) {
+  const l = await env.DB.prepare("SELECT l.id, l.course_id FROM lessons l JOIN courses c ON c.id = l.course_id WHERE l.id = ? AND c.slug = ?").bind(lessonId, slug).first();
+  if (!l || !(await enrolled(env, ctx.session, l.course_id))) return notFound(ctx);
+  const done = await env.DB.prepare("SELECT 1 FROM progress WHERE user_id = ? AND lesson_id = ?").bind(ctx.session.user.id, l.id).first();
+  if (done) await env.DB.prepare("DELETE FROM progress WHERE user_id = ? AND lesson_id = ?").bind(ctx.session.user.id, l.id).run();
+  else await env.DB.prepare("INSERT OR IGNORE INTO progress (user_id, lesson_id) VALUES (?, ?)").bind(ctx.session.user.id, l.id).run();
+  if (!done) {
+    const { results } = await env.DB.prepare("SELECT l2.id FROM lessons l2 WHERE l2.course_id = ? ORDER BY (SELECT position FROM modules m WHERE m.id = l2.module_id), l2.position, l2.id").bind(l.course_id).all();
+    const idx = results.findIndex((r) => r.id === l.id);
+    if (results[idx + 1]) return redirect(`/learn/${slug}/${results[idx + 1].id}`);
+  }
+  return redirect(`/learn/${slug}/${l.id}`);
+}
+
+// ---------- dashboard ----------
+export async function dashboard(env, ctx) {
+  const { results } = await env.DB.prepare(
+    `SELECT c.id, c.slug, c.title, c.summary, c.cover,
+      (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS total,
+      (SELECT COUNT(*) FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = ? AND l.course_id = c.id) AS done
+     FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.user_id = ? AND c.status = 'published' ORDER BY e.created_at DESC`,
+  ).bind(ctx.session.user.id, ctx.session.user.id).all();
+  const list = results.length
+    ? `<div class="grid g3">${results.map((c) => { const pct = c.total ? Math.round((c.done / c.total) * 100) : 0; return `<a class="card" href="/courses/${esc(c.slug)}">${courseCover(c)}<h3>${esc(c.title)}</h3><div class="bar" style="margin:14px 0 6px"><i style="width:${pct}%"></i></div><span class="small muted">${c.done} of ${c.total} lessons &middot; ${pct}%</span></a>`; }).join("")}</div>`
+    : `<div class="card" style="text-align:center;padding:40px"><h3>You have not started a course yet</h3><p class="muted" style="margin:8px 0 18px">Pick a course and start learning.</p><a class="btn" href="/">Browse courses</a></div>`;
+  return render({ ...ctx, title: "My learning | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap"><h1 style="font-size:2rem;margin-bottom:6px">My learning</h1><p class="muted" style="margin-bottom:24px">Welcome${ctx.session.user.name ? ", " + esc(ctx.session.user.name) : ""}.</p>${list}</div></section>` });
+}
+
+// ---------- auth ----------
+const box = (inner) => `<div class="authbox"><div class="card">${inner}</div></div>`;
+
+export function loginPage(ctx, { next = "", msg = "", email = "", status = 200 } = {}) {
+  return render({ ...ctx, status, title: "Log in | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Log in</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/login"><input type="hidden" name="next" value="${esc(next)}"><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(email)}" autocomplete="username" required autofocus><label for="p">Password</label><input id="p" type="password" name="password" autocomplete="current-password" required><p style="margin-top:20px"><button class="btn" type="submit">Log in</button></p></form><p class="small muted" style="margin-top:16px">New here? <a href="/signup${next ? "?next=" + encodeURIComponent(next) : ""}">Create a free account</a>. Forgot your password? <a href="https://zionstand.com/contact/">Contact us</a> and we will send a reset link.</p>`) });
+}
+
+export async function loginPost(request, env, ctx) {
+  if (!A.originOk(request)) return new Response("Forbidden", { status: 403 });
+  const f = await request.formData();
+  const email = String(f.get("email") || "").trim().toLowerCase().slice(0, 200), pw = String(f.get("password") || "").slice(0, 300), next = safeNext(f.get("next"));
+  const kIp = "ip:" + A.clientIp(request), kEm = "em:" + email;
+  if ((await A.rateLimited(env.DB, kIp, 15)) || (await A.rateLimited(env.DB, kEm, 6))) return loginPage(ctx, { next, email, msg: "Too many attempts. Wait 15 minutes and try again.", status: 429 });
+  const u = A.emailOk(email) ? await env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first() : null;
+  const ok = u ? await A.verifyPassword(pw, u) : (await A.dummyVerify(pw), false);
+  if (!ok) { await A.recordFailure(env.DB, kIp); await A.recordFailure(env.DB, kEm); return loginPage(ctx, { next, email, msg: "Email or password is not right. Check both and try again.", status: 401 }); }
+  await A.clearFailures(env.DB, kEm);
+  return redirect(next, 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, u.id)) });
+}
+
+export function signupPage(ctx, { next = "", msg = "", v = {}, status = 200 } = {}) {
+  return render({ ...ctx, status, title: "Create your account | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Create your free account</h1><p class="muted small" style="margin-top:6px">Free courses are open to everyone.</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/signup"><input type="hidden" name="next" value="${esc(next)}"><label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" autocomplete="name" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required><label for="p">Password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><p style="margin-top:20px"><button class="btn" type="submit">Create account</button></p></form><p class="small muted" style="margin-top:16px">Already registered? <a href="/login${next ? "?next=" + encodeURIComponent(next) : ""}">Log in</a></p>`) });
+}
+
+export async function signupPost(request, env, ctx) {
+  if (!A.originOk(request)) return new Response("Forbidden", { status: 403 });
+  const f = await request.formData();
+  const next = safeNext(f.get("next")), name = String(f.get("name") || "").trim().slice(0, 100), email = String(f.get("email") || "").trim().toLowerCase(), pw = String(f.get("password") || "");
+  const v = { name, email };
+  if (f.get("website")) return redirect("/");
+  const k = "su:" + A.clientIp(request);
+  if (await A.rateLimited(env.DB, k, 6, 3600)) return signupPage(ctx, { next, v, msg: "Too many sign-ups from this network. Try again in an hour.", status: 429 });
+  if (!name) return signupPage(ctx, { next, v, msg: "Enter your name.", status: 400 });
+  if (!A.emailOk(email)) return signupPage(ctx, { next, v, msg: "Enter a valid email address.", status: 400 });
+  const prob = A.passwordProblem(pw);
+  if (prob) return signupPage(ctx, { next, v, msg: prob, status: 400 });
+  await A.recordFailure(env.DB, k);
+  if (await env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first()) return signupPage(ctx, { next, v, msg: "That email already has an account. Try logging in.", status: 409 });
+  const h = await A.hashPassword(pw, iters(env));
+  const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role) VALUES (?, ?, ?, ?, ?, 'student')").bind(email, name, h.hash, h.salt, h.iterations).run();
+  await audit(env, r.meta.last_row_id, "signup", email);
+  return redirect(next, 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id)) });
+}
+
+export async function setupGet(env, ctx, url, reset) {
+  const row = await A.findSetupToken(env.DB, url.searchParams.get("token") || "");
+  if (!row) return render({ ...ctx, status: 410, title: "Link expired", robots: "noindex", body: box(`<h1 style="font-size:1.6rem">This link has expired</h1><p class="muted" style="margin-top:8px">Links work once and last 24 hours. Ask for a new one.</p>`) });
+  return setupForm(ctx, url.searchParams.get("token"), reset);
+}
+function setupForm(ctx, token, reset, msg = "", v = {}) {
+  return render({ ...ctx, status: msg ? 400 : 200, title: reset ? "Set a new password" : "Create your account", robots: "noindex", body: box(`<h1 style="font-size:1.6rem">${reset ? "Set a new password" : "Create your staff account"}</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="${reset ? "/reset" : "/setup"}"><input type="hidden" name="token" value="${esc(token)}">${reset ? "" : `<label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required>`}<label for="p">New password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="p2">Repeat password</label><input id="p2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:20px"><button class="btn" type="submit">${reset ? "Save password" : "Create account"}</button></p></form>`) });
+}
+
+export async function setupPost(request, env, ctx, reset) {
+  if (!A.originOk(request)) return new Response("Forbidden", { status: 403 });
+  const f = await request.formData();
+  const token = String(f.get("token") || ""), pw = String(f.get("password") || ""), pw2 = String(f.get("password2") || "");
+  const row = await A.findSetupToken(env.DB, token);
+  if (!row) return render({ ...ctx, status: 410, title: "Link expired", body: box(`<h1 style="font-size:1.6rem">This link has expired</h1>`) });
+  const isReset = row.role.startsWith("reset:");
+  if (isReset !== reset) return render({ ...ctx, status: 400, title: "Invalid link", body: box(`<h1 style="font-size:1.6rem">This link is not valid here</h1>`) });
+  const name = String(f.get("name") || "").trim().slice(0, 100), email = String(f.get("email") || "").trim().toLowerCase(), v = { name, email };
+  const prob = A.passwordProblem(pw);
+  if (prob) return setupForm(ctx, token, reset, prob, v);
+  if (pw !== pw2) return setupForm(ctx, token, reset, "The two passwords do not match.", v);
+  if (!reset) {
+    if (!name) return setupForm(ctx, token, reset, "Enter your name.", v);
+    if (!A.emailOk(email)) return setupForm(ctx, token, reset, "Enter a valid email address.", v);
+    if (await env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first()) return setupForm(ctx, token, reset, "An account with that email already exists.", v);
+  }
+  if (!(await A.consumeSetupToken(env.DB, token))) return render({ ...ctx, status: 410, title: "Link used", body: box(`<h1 style="font-size:1.6rem">This link was already used</h1>`) });
+  const h = await A.hashPassword(pw, iters(env));
+  let uid;
+  if (reset) {
+    uid = Number(row.role.slice(6));
+    await env.DB.prepare("UPDATE users SET pw_hash=?, pw_salt=?, iterations=? WHERE id=?").bind(h.hash, h.salt, h.iterations, uid).run();
+    await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(uid).run();
+    await audit(env, uid, "password_reset");
+  } else {
+    const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role) VALUES (?, ?, ?, ?, ?, ?)").bind(email, name, h.hash, h.salt, h.iterations, row.role === "admin" ? "admin" : "instructor").run();
+    uid = r.meta.last_row_id;
+    await audit(env, uid, "staff_created", email);
+  }
+  return redirect(reset ? "/dashboard" : "/admin/", 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, uid)) });
+}
+
+export function accountPage(ctx, flash) {
+  return render({ ...ctx, title: "Account | Zionstand Academy", robots: "noindex", flash, body: `<section class="section"><div class="wrap" style="max-width:520px"><h1 style="font-size:1.8rem">Account</h1><p class="muted">${esc(ctx.session.user.email)}</p><form method="post" action="/account" class="card" style="margin-top:18px">${csrf(ctx.session)}<label for="c">Current password</label><input id="c" type="password" name="current" autocomplete="current-password" required><label for="n">New password (10 characters or more)</label><input id="n" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="n2">Repeat new password</label><input id="n2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:18px"><button class="btn" type="submit">Change password</button></p></form></div></section>` });
+}
+
+export async function accountPost(env, ctx, f, request) {
+  const u = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(ctx.session.user.id).first();
+  const pw = String(f.get("password") || "");
+  const err = (m) => redirect(`/account?err=${encodeURIComponent(m)}`);
+  if (!(await A.verifyPassword(String(f.get("current") || ""), u))) return err("Current password is not right.");
+  const prob = A.passwordProblem(pw);
+  if (prob) return err(prob);
+  if (pw !== String(f.get("password2") || "")) return err("The two new passwords do not match.");
+  const h = await A.hashPassword(pw, iters(env));
+  await env.DB.prepare("UPDATE users SET pw_hash=?, pw_salt=?, iterations=? WHERE id=?").bind(h.hash, h.salt, h.iterations, u.id).run();
+  await env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").bind(u.id, await A.sha256(A.parseCookies(request)[A.COOKIE] || "")).run();
+  return redirect("/account?ok=" + encodeURIComponent("Password changed. Other sessions were signed out."));
+}
+
+export function notFound(ctx) {
+  return render({ ...ctx, status: 404, title: "Not found | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap" style="text-align:center"><h1>Page not found</h1><p class="muted" style="margin:10px 0 20px">That page does not exist or is not available to you.</p><a class="btn" href="/">Browse courses</a></div></section>` });
+}
