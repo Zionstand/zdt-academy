@@ -3,6 +3,7 @@ import { esc, redirect } from "../../../shared/html.js";
 import * as A from "../../../shared/auth.js";
 import { renderMarkdown } from "../../../shared/markdown.js";
 import { render, csrf, videoEmbed, ngn, nonce } from "./ui.js";
+import { payCta, payFormHosts } from "./pay.js";
 
 const isStaff = (s) => !!s && (s.user.role === "admin" || s.user.role === "instructor");
 const safeNext = (n) => (typeof n === "string" && /^\/[^/\\]/.test(n) ? n : "/dashboard");
@@ -49,7 +50,7 @@ export async function coursePage(env, ctx, slug) {
   const next = all.find((l) => !done.has(l.id)) || all[0];
   let cta;
   if (has && next) cta = `<a class="btn" href="/learn/${esc(c.slug)}/${next.id}">${done.size ? "Continue learning" : "Start course"}</a>`;
-  else if (c.price_ngn > 0) cta = `<p class="price" style="margin-bottom:10px">${ngn(c.price_ngn)}</p><a class="btn" href="https://zionstand.com/contact/">Request access</a><p class="small muted" style="margin-top:8px">Online payment is coming. For now we enrol you after a quick conversation.${ctx.session ? "" : " <a href='/signup'>Create a free account</a> first so we can add you."}</p>`;
+  else if (c.price_ngn > 0) cta = payCta(env, ctx, c);
   else if (!ctx.session) cta = `<a class="btn" href="/signup?next=${encodeURIComponent("/courses/" + c.slug)}">Sign up to start, free</a><p class="small muted" style="margin-top:8px">Already have an account? <a href="/login?next=${encodeURIComponent("/courses/" + c.slug)}">Log in</a></p>`;
   else cta = `<form method="post" action="/courses/${esc(c.slug)}/enroll">${csrf(ctx.session)}<button class="btn" type="submit">Start course, free</button></form>`;
   const syll = curr.map((m) => `<div style="margin-bottom:18px"><h3 style="font-size:1.05rem">${esc(m.title)}</h3><ul style="list-style:none;padding:0;margin-top:8px">${m.lessons.map((l) => `<li style="padding:8px 0;border-bottom:1px solid #eee8dc" class="row sb"><span>${done.has(l.id) ? "&#10003; " : ""}${has || l.free_preview ? `<a href="/learn/${esc(c.slug)}/${l.id}" style="text-decoration:none;color:inherit">${esc(l.title)}</a>` : esc(l.title)}</span><span class="small muted">${l.free_preview && !has ? "Free preview" : l.duration_min ? l.duration_min + " min" : ""}${!has && !l.free_preview ? " &#128274;" : ""}</span></li>`).join("")}</ul></div>`).join("");
@@ -57,7 +58,7 @@ export async function coursePage(env, ctx, slug) {
   const body = `<section class="hero"><div class="wrap"><span class="eyebrow" style="color:var(--red-hi)">${esc(c.level)}${c.status !== "published" ? " &middot; DRAFT (staff only)" : ""}</span><h1>${esc(c.title)}</h1><p>${esc(c.summary)}</p></div></section>
 <section class="section"><div class="wrap split"><div><div class="prose">${renderMarkdown(c.description_md)}</div><h2 style="margin:36px 0 12px">Curriculum</h2>${syll || '<p class="muted">Lessons are being added.</p>'}</div>
 <aside class="card" style="position:sticky;top:84px">${courseCover(c)}${has && all.length ? `<div class="bar" style="margin-bottom:6px"><i style="width:${pct}%"></i></div><p class="small muted" style="margin-bottom:14px">${pct}% complete</p>` : ""}${cta}<p class="small muted" style="margin-top:14px">${all.length} lesson${all.length === 1 ? "" : "s"} &middot; ${esc(c.level)}</p></aside></div></section>`;
-  return render({ ...ctx, title: `${c.title} | Zionstand Academy`, desc: c.summary, body, robots: c.status === "published" ? "" : "noindex" });
+  return render({ ...ctx, title: `${c.title} | Zionstand Academy`, desc: c.summary, body, robots: c.status === "published" ? "" : "noindex", formHosts: payFormHosts(env) });
 }
 
 export async function enroll(env, ctx, slug) {
@@ -123,7 +124,7 @@ export async function dashboard(env, ctx) {
   const list = results.length
     ? `<div class="grid g3">${results.map((c) => { const pct = c.total ? Math.round((c.done / c.total) * 100) : 0; return `<a class="card" href="/courses/${esc(c.slug)}">${courseCover(c)}<h3>${esc(c.title)}</h3><div class="bar" style="margin:14px 0 6px"><i style="width:${pct}%"></i></div><span class="small muted">${c.done} of ${c.total} lessons &middot; ${pct}%</span></a>`; }).join("")}</div>`
     : `<div class="card" style="text-align:center;padding:40px"><h3>You have not started a course yet</h3><p class="muted" style="margin:8px 0 18px">Pick a course and start learning.</p><a class="btn" href="/">Browse courses</a></div>`;
-  return render({ ...ctx, title: "My learning | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap"><h1 style="font-size:2rem;margin-bottom:6px">My learning</h1><p class="muted" style="margin-bottom:24px">Welcome${ctx.session.user.name ? ", " + esc(ctx.session.user.name) : ""}.</p>${list}</div></section>` });
+  return render({ ...ctx, title: "My learning | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap"><h1 style="font-size:2rem;margin-bottom:6px">My learning</h1><p class="muted" style="margin-bottom:24px">Welcome${ctx.session.user.name ? ", " + esc(ctx.session.user.name) : ""}. <a href="/orders">My payments</a></p>${list}</div></section>` });
 }
 
 // ---------- auth ----------

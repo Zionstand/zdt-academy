@@ -1,0 +1,163 @@
+// Paystack payments for paid courses.
+// Flow: checkout (create order, initialise transaction) -> Paystack hosted page -> callback (verify with Paystack)
+// and webhook (signed). Both end in fulfil(), which is atomic and idempotent.
+// The secret key lives only in the Worker secret PAYSTACK_SECRET_KEY. It is never logged or sent to the browser.
+import { esc, redirect } from "../../../shared/html.js";
+import * as A from "../../../shared/auth.js";
+import { render, csrf, ngn } from "./ui.js";
+
+// Hosts a checkout form may redirect to (the CSP form-action list also governs the redirect after submit).
+export const payFormHosts = (env) => (payEnabled(env) ? "https://checkout.paystack.com" + (/^http:\/\/localhost/.test(env.PAYSTACK_API || "") ? " " + new URL(env.PAYSTACK_API).origin : "") : "");
+const apiBase = (env) => (env.PAYSTACK_API || "https://api.paystack.co").replace(/\/+$/, "");
+export const payEnabled = (env) => typeof env.PAYSTACK_SECRET_KEY === "string" && /^sk_(test|live)_/.test(env.PAYSTACK_SECRET_KEY);
+export const payMode = (env) => (!payEnabled(env) ? "off" : env.PAYSTACK_SECRET_KEY.startsWith("sk_live_") ? "live" : "test");
+const audit = (env, uid, action, detail = "") => env.DB.prepare("INSERT INTO audit (user_id, action, detail) VALUES (?, ?, ?)").bind(uid, action, String(detail).slice(0, 300)).run().catch(() => {});
+
+async function paystack(env, method, path, body) {
+  const res = await fetch(apiBase(env) + path, {
+    method,
+    headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}`, "content-type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(15000),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json || json.status !== true) throw new Error(`paystack ${path} ${res.status} ${json?.message || ""}`.slice(0, 200));
+  return json.data;
+}
+
+// ---------- checkout ----------
+export function payCta(env, ctx, c) {
+  const next = encodeURIComponent("/courses/" + c.slug);
+  if (!payEnabled(env)) {
+    return `<p class="price" style="margin-bottom:10px">${ngn(c.price_ngn)}</p><a class="btn" href="https://zionstand.com/contact/">Request access</a><p class="small muted" style="margin-top:8px">Online payment is being set up. For now we enrol you after a quick conversation.${ctx.session ? "" : " <a href='/signup'>Create a free account</a> first so we can add you."}</p>`;
+  }
+  if (!ctx.session) {
+    return `<p class="price" style="margin-bottom:10px">${ngn(c.price_ngn)}</p><a class="btn" href="/signup?next=${next}">Sign up to enrol</a><p class="small muted" style="margin-top:8px">Already have an account? <a href="/login?next=${next}">Log in</a></p>`;
+  }
+  return `<p class="price" style="margin-bottom:10px">${ngn(c.price_ngn)}</p><form method="post" action="/courses/${esc(c.slug)}/checkout">${csrf(ctx.session)}<button class="btn" type="submit">Enrol for ${ngn(c.price_ngn)}</button></form><p class="small muted" style="margin-top:8px">Secure payment by Paystack: card, bank transfer or USSD. Access opens as soon as payment is confirmed.</p>`;
+}
+
+export async function checkout(request, env, ctx, slug) {
+  const c = await env.DB.prepare("SELECT id, slug, title, price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(slug).first();
+  if (!c) return redirect("/");
+  const back = (m) => redirect(`/courses/${slug}?err=${encodeURIComponent(m)}`);
+  if (c.price_ngn <= 0) return redirect(`/courses/${slug}`);
+  if (!payEnabled(env)) return back("Online payment is not available yet. Please request access instead.");
+  const uid = ctx.session.user.id;
+  if (await env.DB.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ?").bind(uid, c.id).first()) return redirect(`/courses/${slug}`);
+  if (await A.rateLimited(env.DB, "co:" + uid, 12, 3600)) return back("Too many payment attempts. Please try again in an hour.");
+  await A.recordFailure(env.DB, "co:" + uid);
+
+  const reference = "zs_" + A.randomToken(18);
+  const amount = c.price_ngn * 100; // naira to kobo, taken from the database, never from the browser
+  await env.DB.prepare("INSERT INTO orders (reference, user_id, email, course_id, course_title, amount_kobo, currency) VALUES (?,?,?,?,?,?, 'NGN')").bind(reference, uid, ctx.session.user.email, c.id, c.title, amount).run();
+  try {
+    const data = await paystack(env, "POST", "/transaction/initialize", {
+      email: ctx.session.user.email, amount, currency: "NGN", reference,
+      callback_url: `${new URL(request.url).origin}/payment/callback`,
+      metadata: { course: c.slug, user_id: uid, cancel_action: `${new URL(request.url).origin}/courses/${c.slug}` },
+    });
+    if (!/^https:\/\/|^http:\/\/localhost/.test(data.authorization_url || "")) throw new Error("bad authorization_url");
+    return redirect(data.authorization_url);
+  } catch (e) {
+    console.error("checkout failed", e?.message);
+    await env.DB.prepare("UPDATE orders SET status='failed', note=? WHERE reference=? AND status='pending'").bind("init_failed", reference).run();
+    return back("We could not start the payment. Please try again in a moment.");
+  }
+}
+
+// ---------- fulfilment (shared by callback and webhook) ----------
+// Returns one of: paid | already | pending | failed | mismatch | unknown
+export async function fulfil(env, reference, tx) {
+  const o = await env.DB.prepare("SELECT * FROM orders WHERE reference = ?").bind(reference).first();
+  if (!o) return { result: "unknown" };
+  if (o.status === "paid") return { result: "already", order: o };
+  if (!tx || tx.status !== "success") {
+    // Paystack reports an unfinished payment or a slow bank transfer as "abandoned" or "pending". Neither is final:
+    // a later success (webhook or callback) still grants access. Only an explicit failure is recorded as failed.
+    if (tx?.status === "failed") {
+      await env.DB.prepare("UPDATE orders SET status='failed' WHERE reference=? AND status='pending'").bind(reference).run();
+      return { result: "failed", order: o };
+    }
+    return { result: "pending", order: o };
+  }
+  // Never trust the amount or currency blindly: it must match what we asked for.
+  if (Number(tx.amount) !== o.amount_kobo || String(tx.currency || "").toUpperCase() !== o.currency || String(tx.reference || reference) !== reference) {
+    await env.DB.prepare("UPDATE orders SET note=? WHERE reference=? AND status='pending'").bind(`mismatch: got ${tx.amount} ${tx.currency}`.slice(0, 120), reference).run();
+    await audit(env, o.user_id, "payment_mismatch", `${reference} expected ${o.amount_kobo} ${o.currency}, got ${tx.amount} ${tx.currency}`);
+    return { result: "mismatch", order: o };
+  }
+  // Atomic: grant access and mark paid together, only if the order is not already paid.
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO enrollments (user_id, course_id, source) SELECT user_id, course_id, 'paid' FROM orders WHERE reference = ? AND status != 'paid' ON CONFLICT(user_id, course_id) DO UPDATE SET source = 'paid'").bind(reference),
+    env.DB.prepare("UPDATE orders SET status='paid', paid_at=datetime('now'), provider_id=?, note='' WHERE reference = ? AND status != 'paid'").bind(String(tx.id || ""), reference),
+  ]);
+  await audit(env, o.user_id, "payment_received", `${reference} ${o.amount_kobo / 100} NGN ${o.course_title}`);
+  return { result: "paid", order: o };
+}
+
+// ---------- callback: where Paystack sends the buyer back ----------
+// The buyer arrives from another site, so the Strict login cookie is not sent here. We therefore
+// verify with Paystack directly and answer with a page (not a redirect). The Continue link is a same-site click.
+export async function callback(env, ctx, url) {
+  const ref = (url.searchParams.get("reference") || url.searchParams.get("trxref") || "").slice(0, 80);
+  const page = (title, msg, link, linkText, extra = "") =>
+    render({ ...ctx, session: ctx.session, title: `${title} | Zionstand Academy`, robots: "noindex", body: `<section class="section"><div class="wrap" style="max-width:560px;text-align:center"><h1 style="font-size:2rem">${esc(title)}</h1><p class="muted" style="margin:12px 0 22px">${msg}</p><a class="btn" href="${esc(link)}">${esc(linkText)}</a>${extra}</div></section>`, status: 200 });
+  if (!/^zs_[\w-]{10,60}$/.test(ref) || !payEnabled(env)) return page("Payment", "We could not find that payment.", "/", "Browse courses");
+  const o = await env.DB.prepare("SELECT o.status, o.course_title, c.slug FROM orders o LEFT JOIN courses c ON c.id = o.course_id WHERE o.reference = ?").bind(ref).first();
+  if (!o) return page("Payment", "We could not find that payment.", "/", "Browse courses");
+  let outcome;
+  try { outcome = await fulfil(env, ref, await paystack(env, "GET", `/transaction/verify/${encodeURIComponent(ref)}`)); }
+  catch (e) { console.error("verify failed", e?.message); outcome = { result: "pending" }; }
+  const course = o.slug ? `/courses/${o.slug}` : "/dashboard";
+  const refresh = `<meta http-equiv="refresh" content="3;url=${esc(course)}">`;
+  if (outcome.result === "paid" || outcome.result === "already") {
+    return addRefresh(refresh)(page("Payment received", `You now have access to <b>${esc(o.course_title)}</b>. Taking you to the course.`, course, "Start learning"));
+  }
+  if (outcome.result === "failed") return page("Payment not completed", "The payment was not completed and you have not been charged. You can try again.", course, "Back to the course");
+  if (outcome.result === "mismatch") return page("We are checking your payment", "Something about this payment needs a quick manual check. Please contact us and quote this reference: <b>" + esc(ref) + "</b>.", "https://zionstand.com/contact/", "Contact us");
+  return page("Confirming your payment", "We have not received confirmation yet. If you completed the payment, your access opens automatically once your bank confirms, usually within a minute, and you do not need to pay again. If you did not pay, you can go back and try again.", course, "Back to the course", ` <p style="margin-top:16px"><a href="/dashboard">Go to My learning</a></p>`);
+}
+const addRefresh = (tag) => async (res) => new Response((await res.text()).replace("</head>", `${tag}</head>`), res);
+
+// ---------- webhook ----------
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+async function signatureValid(secret, raw, sig) {
+  if (!sig || typeof sig !== "string") return false;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-512" }, false, ["sign"]);
+  const expected = hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)));
+  if (expected.length !== sig.length) return false;
+  let r = 0;
+  for (let i = 0; i < expected.length; i++) r |= expected.charCodeAt(i) ^ sig.charCodeAt(i);
+  return r === 0;
+}
+
+export async function webhook(request, env) {
+  if (!payEnabled(env)) return new Response("Not configured", { status: 503 });
+  const raw = await request.text();
+  if (raw.length > 100000) return new Response("Too large", { status: 413 });
+  if (!(await signatureValid(env.PAYSTACK_SECRET_KEY, raw, request.headers.get("x-paystack-signature")))) return new Response("Invalid signature", { status: 401 });
+  let evt;
+  try { evt = JSON.parse(raw); } catch { return new Response("Bad request", { status: 400 }); }
+  // Only act on successful charges; acknowledge everything else so Paystack does not retry.
+  if (evt?.event === "charge.success" && evt.data?.reference) {
+    try { await fulfil(env, String(evt.data.reference), evt.data); }
+    catch (e) { console.error("webhook fulfil failed", e?.message); return new Response("Retry", { status: 500 }); }
+  }
+  return new Response("ok", { status: 200 });
+}
+
+// ---------- pages ----------
+export async function myOrders(env, ctx) {
+  const { results } = await env.DB.prepare("SELECT reference, course_title, amount_kobo, status, created_at, paid_at FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 50").bind(ctx.session.user.id).all();
+  const rows = results.map((o) => `<tr><td>${esc(o.course_title)}</td><td>${ngn(o.amount_kobo / 100)}</td><td><span class="pill ${o.status === "paid" ? "free" : ""}">${esc(o.status)}</span></td><td class="small">${esc((o.paid_at || o.created_at).slice(0, 16))}</td><td class="mono">${esc(o.reference)}</td></tr>`).join("");
+  return render({ ...ctx, title: "My payments | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap"><h1 style="font-size:2rem;margin-bottom:16px">My payments</h1><table><tr><th>Course</th><th>Amount</th><th>Status</th><th>Date (UTC)</th><th>Reference</th></tr>${rows || '<tr><td colspan="5" class="muted">No payments yet.</td></tr>'}</table><p class="small muted" style="margin-top:14px">Quote the reference if you ever need help with a payment: <a href="https://zionstand.com/contact/">contact us</a>.</p></div></section>` });
+}
+
+export async function adminOrders(env, ctx, subnav) {
+  const { results } = await env.DB.prepare("SELECT reference, email, course_title, amount_kobo, status, note, created_at, paid_at FROM orders ORDER BY id DESC LIMIT 200").all();
+  const paid = results.filter((o) => o.status === "paid");
+  const total = paid.reduce((s, o) => s + o.amount_kobo, 0) / 100;
+  const mode = payMode(env);
+  return render({ ...ctx, title: "Orders | Academy", robots: "noindex", body: `<section class="section"><div class="wrap">${subnav}<h1 style="font-size:2rem;margin-bottom:6px">Orders</h1><p class="muted" style="margin-bottom:14px">Payments: <b>${mode === "off" ? "not set up (add the PAYSTACK_SECRET_KEY secret)" : mode === "test" ? "TEST mode (no real money)" : "LIVE"}</b> &middot; ${paid.length} paid, ${ngn(total)} in the last ${results.length} orders. Refunds are made in the Paystack dashboard; then remove the student's access on the course page.</p><table><tr><th>When (UTC)</th><th>Student</th><th>Course</th><th>Amount</th><th>Status</th><th>Reference</th></tr>${results.map((o) => `<tr><td class="small">${esc((o.paid_at || o.created_at).slice(0, 16))}</td><td>${esc(o.email)}</td><td>${esc(o.course_title)}</td><td>${ngn(o.amount_kobo / 100)}</td><td><span class="pill ${o.status === "paid" ? "free" : ""}">${esc(o.status)}</span>${o.note ? `<div class="small muted">${esc(o.note)}</div>` : ""}</td><td class="mono">${esc(o.reference)}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">No orders yet.</td></tr>'}</table></div></section>` });
+}

@@ -52,20 +52,20 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e6e0
 
 const MARK = `<svg width="22" height="26" viewBox="0 0 40 48" aria-hidden="true"><path d="M2 2h36l-5 11H7z" fill="#c0141f"/><path d="M8 17h24l-4 10H12z" fill="#8f0f18"/><path d="M13 31h14l-7 15z" fill="#6d0b12"/></svg>`;
 
-export function csp(n) {
-  return `default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data:; media-src https:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://iframe.videodelivery.net https://*.cloudflarestream.com; script-src 'nonce-${n}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`;
+export function csp(n, formHosts = "") {
+  return `default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data:; media-src https:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://iframe.videodelivery.net https://*.cloudflarestream.com; script-src 'nonce-${n}'; connect-src 'self'; form-action 'self'${formHosts ? " " + formHosts : ""}; base-uri 'none'; frame-ancestors 'none'`;
 }
 
 export const csrf = (s) => `<input type="hidden" name="_csrf" value="${esc(s.csrf)}">`;
 
-export function render({ title, body, session, n, desc = "Practical courses on AI, automation and digital operations from Zionstand.", script = "", status = 200, flash = null, robots = "" }) {
+export function render({ title, body, session, n, desc = "Practical courses on AI, automation and digital operations from Zionstand.", script = "", status = 200, flash = null, robots = "", formHosts = "" }) {
   const staff = session && (session.user.role === "admin" || session.user.role === "instructor");
   const nav = session
     ? `<a href="/">Courses</a><a href="/dashboard">My learning</a>${staff ? `<a href="/admin/">Manage</a>` : ""}<a href="/account">Account</a><form method="post" action="/logout">${csrf(session)}<button type="submit">Log out</button></form>`
     : `<a href="/">Courses</a><a href="/login">Log in</a><a class="cta" href="/signup">Sign up free</a>`;
   const f = flash ? `<div class="flash ${flash.type}" role="status">${esc(flash.text)}</div>` : "";
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(desc)}">${robots ? `<meta name="robots" content="${robots}">` : ""}<link rel="icon" href="https://zionstand.com/assets/brand/icon.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet"><style>${CSS}</style></head><body><header class="top"><div class="wrap"><a class="brand" href="/">${MARK}Zionstand<small>Academy</small></a><nav class="nav" aria-label="Main">${nav}</nav></div></header><main>${f ? `<div class="wrap" style="padding-top:20px">${f}</div>` : ""}${body}</main><footer class="foot"><div class="wrap">Zionstand Academy &middot; <a href="https://zionstand.com">zionstand.com</a> &middot; <a href="https://zionstand.com/privacy/">Privacy</a> &middot; <a href="https://zionstand.com/contact/">Contact</a></div></footer><script nonce="${n}">${CONFIRM_JS}${script}</script></body></html>`;
-  return htmlResponse(html, status, { "content-security-policy": csp(n) });
+  return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts) });
 }
 
 // Convert a pasted video link into a safe embed. Only YouTube, Vimeo, Cloudflare Stream and direct video files.
