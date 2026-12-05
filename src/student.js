@@ -28,16 +28,6 @@ export async function enrolled(env, session, courseId) {
 
 const courseCover = (c) => `<div class="cover">${c.cover ? `<img src="${esc(c.cover)}" alt="" loading="lazy" width="640" height="360">` : esc(c.title)}</div>`;
 
-// ---------- catalog ----------
-export async function catalog(env, ctx) {
-  const { results } = await env.DB.prepare("SELECT c.*, (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS lessons FROM courses c WHERE status = 'published' ORDER BY position, id").all();
-  const cards = results.length
-    ? `<div class="grid g3">${results.map((c) => `<a class="card" href="/courses/${esc(c.slug)}">${courseCover(c)}<div class="row"><span class="pill ${c.price_ngn ? "paid" : "free"}">${c.price_ngn ? "Paid" : "Free"}</span><span class="pill">${esc(c.level)}</span></div><h3 style="margin:10px 0 6px">${esc(c.title)}</h3><p class="muted" style="flex:1">${esc(c.summary)}</p><div class="row sb" style="margin-top:14px"><span class="small muted">${c.lessons} lesson${c.lessons === 1 ? "" : "s"}</span><span class="price">${ngn(c.price_ngn)}</span></div></a>`).join("")}</div>`
-    : `<div class="card" style="text-align:center;padding:48px"><h3>Courses are on the way</h3><p class="muted" style="margin:8px 0 18px">We are preparing the first lessons. Check back soon.</p><a class="btn" href="https://zionstand.com/academy/#waitlist">Join the waitlist</a></div>`;
-  const body = `<section class="hero"><div class="wrap"><span class="eyebrow" style="color:var(--red-hi)">Zionstand Academy</span><h1>Learn what we do for clients.</h1><p>Practical courses on AI, automation and digital operations, taught from real client work. Free and paid lessons in video and text.</p></div></section><section class="section"><div class="wrap">${cards}</div></section>`;
-  return render({ ...ctx, title: "Zionstand Academy", body });
-}
-
 // ---------- course ----------
 export async function coursePage(env, ctx, slug) {
   const c = await env.DB.prepare("SELECT * FROM courses WHERE slug = ?").bind(slug).first();

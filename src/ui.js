@@ -45,6 +45,24 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e6e0
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row.sb{justify-content:space-between}
 .preview{background:#fff;border:1px solid #e6e0d6;border-radius:10px;padding:16px;min-height:360px;overflow:auto}
 .foot{background:var(--ink);color:#aab0c2;padding:40px 0;margin-top:40px;font-size:.9rem}.foot a{color:#d6d9e3}
+.g4{grid-template-columns:repeat(4,1fr)}
+.lhero{padding:clamp(48px,8vw,96px) 0}.lhero h1{max-width:13ch}.lhero-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:40px;align-items:center}
+.lhero-card{background:#12141c;border:1px solid var(--line);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:10px;font-size:.9rem}
+.chat{padding:10px 13px;border-radius:14px;max-width:92%;line-height:1.45}.chat.you{align-self:flex-end;background:var(--red);color:#fff;border-bottom-right-radius:4px}.chat.ai{background:#1e2130;color:#e8eaf0;border-bottom-left-radius:4px}.chat.dim{color:#8c92a6}.chat b{color:#ffd5d7}
+.lstrip{background:#fff;border-bottom:1px solid #e6e0d6;padding:16px 0;font-size:.92rem;color:var(--muted)}.lstrip b{color:var(--text)}.lstrip .row{gap:10px 22px}
+.ldays{margin:18px 0 0;padding-left:1.3em}.ldays li{margin:6px 0}
+.ticks{list-style:none;padding:0}.ticks li{padding:6px 0 6px 26px;position:relative}.ticks li::before{content:"\\2713";position:absolute;left:0;color:var(--ok);font-weight:700}
+.lbox{position:sticky;top:84px}.lbig{font:600 2.6rem var(--head);line-height:1.1}
+.lnum{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--red);color:#fff;font-weight:600;margin-bottom:12px}.lsteps h3{margin-bottom:6px}
+.section.alt{background:#efeae1}.section.dark{background:var(--ink);color:#fff}
+.lstand-list{list-style:none;padding:0;display:grid;gap:12px}.lstand-list li{display:flex;gap:16px;align-items:center;background:#12141c;border:1px solid var(--line);border-radius:14px;padding:14px 16px}.lstand-list b{display:block}.lstand-list span{color:#aab0c2;font-size:.92rem}
+.lletter{flex:none;width:46px;height:46px;border-radius:12px;background:var(--red);display:grid;place-items:center;font:600 1.4rem var(--head);color:#fff!important}
+.lgrid .lcard h3{margin:12px 0 6px}.lcard p{flex:1}.lcard .lfoot{margin-top:14px}.lcard.soon{display:flex;flex-direction:column;background:#fbf9f5}
+.lworkshop{display:flex;gap:24px;align-items:center;justify-content:space-between;border-left:4px solid var(--red);flex-wrap:wrap}
+.lfaq{background:#fff;border:1px solid #e6e0d6;border-radius:12px;padding:4px 18px;margin-bottom:10px}.lfaq summary{cursor:pointer;font-weight:600;padding:12px 0;list-style-position:outside}.lfaq p{padding:0 0 14px}
+.foot .cols{display:flex;gap:10px 22px;flex-wrap:wrap;margin-top:10px}
+@media(max-width:860px){.g4{grid-template-columns:1fr 1fr}.lhero-grid{grid-template-columns:1fr}.lhero-card{display:none}.lbox{position:static}}
+@media(max-width:560px){.g4{grid-template-columns:1fr}.lstrip .row{justify-content:flex-start}}
 @media(max-width:860px){.g3{grid-template-columns:1fr 1fr}.split,.lesson-layout,.g2{grid-template-columns:1fr}.syll{position:static;max-height:none}}
 @media(max-width:560px){.g3{grid-template-columns:1fr}.top .wrap{height:auto;padding:10px 0;flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -62,10 +80,10 @@ export const csrf = (s) => `<input type="hidden" name="_csrf" value="${esc(s.csr
 export function render({ title, body, session, n, desc = "Practical courses on AI, automation and digital operations from Zionstand.", script = "", status = 200, flash = null, robots = "", formHosts = "" }) {
   const staff = session && (session.user.role === "admin" || session.user.role === "instructor");
   const nav = session
-    ? `<a href="/">Courses</a><a href="/dashboard">My learning</a><a href="/badges">My badges</a>${staff ? `<a href="/admin/">Manage</a>` : ""}<a href="/account">Account</a><form method="post" action="/logout">${csrf(session)}<button type="submit">Log out</button></form>`
-    : `<a href="/">Courses</a><a href="/login">Log in</a><a class="cta" href="/signup">Sign up free</a>`;
+    ? `<a href="/courses">Courses</a><a href="/dashboard">My learning</a><a href="/badges">My badges</a>${staff ? `<a href="/admin/">Manage</a>` : ""}<a href="/account">Account</a><form method="post" action="/logout">${csrf(session)}<button type="submit">Log out</button></form>`
+    : `<a href="/courses">Courses</a><a href="/login">Log in</a><a class="cta" href="/signup">Sign up free</a>`;
   const f = flash ? `<div class="flash ${flash.type}" role="status">${esc(flash.text)}</div>` : "";
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(desc)}">${robots ? `<meta name="robots" content="${robots}">` : ""}<link rel="icon" href="https://zionstand.com/assets/brand/icon.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet"><style>${CSS}</style></head><body><header class="top"><div class="wrap"><a class="brand" href="/">${MARK}Zionstand<small>Academy</small></a><nav class="nav" aria-label="Main">${nav}</nav></div></header><main>${f ? `<div class="wrap" style="padding-top:20px">${f}</div>` : ""}${body}</main><footer class="foot"><div class="wrap">Zionstand Academy &middot; <a href="https://zionstand.com">zionstand.com</a> &middot; <a href="https://zionstand.com/privacy/">Privacy</a> &middot; <a href="https://zionstand.com/contact/">Contact</a></div></footer><script nonce="${n}">${CONFIRM_JS}${script}</script></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(desc)}">${robots ? `<meta name="robots" content="${robots}">` : ""}<link rel="icon" href="https://zionstand.com/assets/brand/icon.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet"><style>${CSS}</style></head><body><header class="top"><div class="wrap"><a class="brand" href="/">${MARK}Zionstand<small>Academy</small></a><nav class="nav" aria-label="Main">${nav}</nav></div></header><main>${f ? `<div class="wrap" style="padding-top:20px">${f}</div>` : ""}${body}</main><footer class="foot"><div class="wrap"><b style="color:#fff">Zionstand Academy</b> &middot; practical AI and digital skills, from <a href="https://zionstand.com">Zionstand</a><nav class="cols" aria-label="Footer"><a href="/courses">Courses</a><a href="/#faq">FAQ</a><a href="/#teams">Corporate training</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refunds">Refunds</a><a href="mailto:info@zionstand.com">Support: info@zionstand.com</a></nav></div></footer><script nonce="${n}">${CONFIRM_JS}${script}</script></body></html>`;
   return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts) });
 }
 
