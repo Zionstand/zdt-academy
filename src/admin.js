@@ -5,17 +5,19 @@ import { renderMarkdown } from "../../../shared/markdown.js";
 import { render, csrf, ngn } from "./ui.js";
 import { audit, notFound } from "./student.js";
 import { adminOrders, payMode } from "./pay.js";
+import * as L from "./learning.js";
 
 const back = (path, ok, err) => redirect(`${path}?${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
 const int = (v, d = 0) => { const n = parseInt(String(v), 10); return Number.isFinite(n) ? n : d; };
 const wrap = (inner) => `<section class="section"><div class="wrap">${inner}</div></section>`;
-const subnav = (path) => `<div class="row" style="margin-bottom:22px">${[["/admin/", "Overview"], ["/admin/courses", "Courses"], ["/admin/students", "Students"], ["/admin/orders", "Orders"], ["/admin/team", "Team"]].map(([h, l]) => `<a class="btn ${path === h || (h !== "/admin/" && path.startsWith(h)) ? "" : "sec"} sm" href="${h}">${l}</a>`).join("")}</div>`;
+const subnav = (path) => `<div class="row" style="margin-bottom:22px">${[["/admin/", "Overview"], ["/admin/courses", "Courses"], ["/admin/progress", "Progress"], ["/admin/reviews", "Reviews"], ["/admin/students", "Students"], ["/admin/orders", "Orders"], ["/admin/team", "Team"]].map(([h, l]) => `<a class="btn ${path === h || (h !== "/admin/" && path.startsWith(h)) ? "" : "sec"} sm" href="${h}">${l}</a>`).join("")}</div>`;
 
 const PREVIEW_JS = `(function(){var f=document.querySelector('form[data-csrf]'),csrf=f.dataset.csrf,md=document.getElementById('md'),pv=document.getElementById('pv'),t;function go(){clearTimeout(t);t=setTimeout(function(){fetch('/admin/preview',{method:'POST',headers:{'content-type':'application/json','x-csrf':csrf},body:JSON.stringify({md:md.value})}).then(function(r){return r.json()}).then(function(d){pv.innerHTML=d.html}).catch(function(){})},300)}md.addEventListener('input',go);go()})();`;
 
 async function overview(env, ctx) {
   const c = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM courses WHERE status='published') AS pub, (SELECT COUNT(*) FROM courses WHERE status='draft') AS dr, (SELECT COUNT(*) FROM users WHERE role='student') AS st, (SELECT COUNT(*) FROM enrollments) AS en, (SELECT COUNT(*) FROM progress) AS pr").first();
-  return render({ ...ctx, title: "Manage | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path)}<h1 style="font-size:2rem">Overview</h1><p class="muted" style="margin-top:6px">Payments: <b>${{ off: "not set up yet", test: "TEST mode (no real money)", live: "LIVE" }[payMode(env)]}</b></p><div class="grid g3" style="margin:20px 0">${[[c.pub, "Published courses"], [c.dr, "Draft courses"], [c.st, "Students"], [c.en, "Enrolments"], [c.pr, "Lessons completed"]].map(([n, l]) => `<div class="card"><b style="font:600 2rem var(--head);display:block">${n}</b>${l}</div>`).join("")}</div><a class="btn" href="/admin/courses/new">Create a course</a>`) });
+  const k = await L.adminCounts(env);
+  return render({ ...ctx, title: "Manage | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path)}<h1 style="font-size:2rem">Overview</h1><p class="muted" style="margin-top:6px">Payments: <b>${{ off: "not set up yet", test: "TEST mode (no real money)", live: "LIVE" }[payMode(env)]}</b></p><div class="grid g3" style="margin:20px 0">${[[c.pub, "Published courses"], [c.dr, "Draft courses"], [c.st, "Students"], [c.en, "Enrolments"], [c.pr, "Lessons completed"], [`<a href="/admin/reviews" style="color:inherit">${k.waiting}</a>`, "Assignments waiting for review"], [`<a href="/admin/progress" style="color:inherit">${k.certs}</a>`, "Certificates issued"]].map(([n, l]) => `<div class="card"><b style="font:600 2rem var(--head);display:block">${n}</b>${l}</div>`).join("")}</div><a class="btn" href="/admin/courses/new">Create a course</a>`) });
 }
 
 async function coursesList(env, ctx) {
@@ -28,10 +30,10 @@ async function courseEditor(env, ctx, id) {
   if (!c) return null;
   let curr = "";
   if (id) {
-    const { results: mods } = await env.DB.prepare("SELECT * FROM modules WHERE course_id = ? ORDER BY position, id").bind(id).all();
+    const { results: mods } = await env.DB.prepare("SELECT m.*, (SELECT COUNT(*) FROM quiz_questions q WHERE q.module_id = m.id) AS qn FROM modules m WHERE m.course_id = ? ORDER BY m.position, m.id").bind(id).all();
     const { results: les } = await env.DB.prepare("SELECT id, module_id, title, position, free_preview, video_url FROM lessons WHERE course_id = ? ORDER BY position, id").bind(id).all();
     const { results: enr } = await env.DB.prepare("SELECT u.id, u.email, u.name, e.source FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.course_id = ? ORDER BY e.created_at DESC LIMIT 100").bind(id).all();
-    curr = `<h2 style="margin:36px 0 12px">Curriculum</h2>${mods.map((m) => `<div class="card" style="margin-bottom:14px"><form method="post" action="/admin/modules/save" class="row">${csrf(ctx.session)}<input type="hidden" name="id" value="${m.id}"><input type="hidden" name="course_id" value="${id}"><input type="text" name="title" value="${esc(m.title)}" aria-label="Module title" style="flex:1;min-width:200px" required><input type="number" name="position" value="${m.position}" aria-label="Order" style="width:80px"><button class="btn sec sm" type="submit">Save module</button></form><form method="post" action="/admin/modules/delete" data-confirm="Delete this module and all its lessons?" style="margin-top:8px">${csrf(ctx.session)}<input type="hidden" name="id" value="${m.id}"><input type="hidden" name="course_id" value="${id}"><button class="btn bad sm" type="submit">Delete module</button></form><ul style="list-style:none;padding:0;margin:14px 0">${les.filter((l) => l.module_id === m.id).map((l) => `<li style="padding:8px 0;border-top:1px solid #eee8dc" class="row sb"><a href="/admin/lessons/${l.id}">${esc(l.title)}</a><span class="small muted">#${l.position}${l.free_preview ? " &middot; free preview" : ""}${l.video_url ? " &middot; video" : ""}</span></li>`).join("") || '<li class="muted small">No lessons yet.</li>'}</ul><form method="post" action="/admin/lessons/new" class="row">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="hidden" name="module_id" value="${m.id}"><input type="text" name="title" placeholder="New lesson title" aria-label="New lesson title" style="flex:1;min-width:200px" required><button class="btn sm" type="submit">Add lesson</button></form></div>`).join("")}
+    curr = `<div class="row sb" style="margin:36px 0 12px"><h2>Curriculum</h2><a class="btn sec sm" href="/admin/courses/${id}/progress">Learner progress</a></div>${mods.map((m) => `<div class="card" style="margin-bottom:14px"><form method="post" action="/admin/modules/save" class="row">${csrf(ctx.session)}<input type="hidden" name="id" value="${m.id}"><input type="hidden" name="course_id" value="${id}"><input type="text" name="title" value="${esc(m.title)}" aria-label="Module title" style="flex:1;min-width:200px" required><input type="number" name="position" value="${m.position}" aria-label="Order" style="width:80px"><button class="btn sec sm" type="submit">Save module</button></form><form method="post" action="/admin/modules/delete" data-confirm="Delete this module and all its lessons?" style="margin-top:8px">${csrf(ctx.session)}<input type="hidden" name="id" value="${m.id}"><input type="hidden" name="course_id" value="${id}"><button class="btn bad sm" type="submit">Delete module</button> <a class="btn sec sm" href="/admin/modules/${m.id}">Checkpoint: ${m.qn} quiz question${m.qn === 1 ? "" : "s"}${m.assignment_md ? ", assignment" : ", no assignment"}</a></form><ul style="list-style:none;padding:0;margin:14px 0">${les.filter((l) => l.module_id === m.id).map((l) => `<li style="padding:8px 0;border-top:1px solid #eee8dc" class="row sb"><a href="/admin/lessons/${l.id}">${esc(l.title)}</a><span class="small muted">#${l.position}${l.free_preview ? " &middot; free preview" : ""}${l.video_url ? " &middot; video" : ""}</span></li>`).join("") || '<li class="muted small">No lessons yet.</li>'}</ul><form method="post" action="/admin/lessons/new" class="row">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="hidden" name="module_id" value="${m.id}"><input type="text" name="title" placeholder="New lesson title" aria-label="New lesson title" style="flex:1;min-width:200px" required><button class="btn sm" type="submit">Add lesson</button></form></div>`).join("")}
 <form method="post" action="/admin/modules/save" class="card row">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="text" name="title" placeholder="New module title, e.g. Getting started" aria-label="New module title" style="flex:1;min-width:200px" required><button class="btn" type="submit">Add module</button></form>
 <h2 style="margin:36px 0 12px">Access</h2><p class="muted small">Students on free courses enrol themselves. For paid courses, grant access here by email (the person must have signed up first).</p>
 <form method="post" action="/admin/enroll" class="row" style="margin:12px 0">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="email" name="email" placeholder="student@email.com" aria-label="Student email" style="flex:1;min-width:220px" required><button class="btn" type="submit">Grant access</button></form>
@@ -141,6 +143,8 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
       await audit(env, ctx.session.user.id, "access_removed", `user ${uid} course ${cid}`);
       return back(`/admin/courses/${cid}`, "Access removed.");
     }
+    if (path === "/admin/modules/checkpoint") return L.moduleCheckpointSave(env, ctx, f);
+    if (path === "/admin/reviews/save") return L.reviewSave(env, ctx, f);
     if (role !== "admin") return notFound(ctx);
     if (path === "/admin/invite") {
       const token = await A.createSetupToken(env.DB, f.get("role") === "admin" ? "admin" : "instructor", 24);
@@ -162,6 +166,11 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
   let mm;
   if ((mm = path.match(/^\/admin\/courses\/(\d+)$/))) return (await courseEditor(env, ctx, Number(mm[1]))) || notFound(ctx);
   if ((mm = path.match(/^\/admin\/lessons\/(\d+)$/))) return (await lessonEditor(env, ctx, Number(mm[1]))) || notFound(ctx);
+  if ((mm = path.match(/^\/admin\/modules\/(\d+)$/))) return (await L.moduleCheckpointEditor(env, ctx, subnav, Number(mm[1]))) || notFound(ctx);
+  if ((mm = path.match(/^\/admin\/courses\/(\d+)\/progress$/))) return (await L.courseProgress(env, ctx, subnav, Number(mm[1]))) || notFound(ctx);
+  if ((mm = path.match(/^\/admin\/courses\/(\d+)\/progress\.csv$/))) return L.courseProgressCsv(env, Number(mm[1]));
+  if (path === "/admin/progress") return L.progressIndex(env, ctx, subnav);
+  if (path === "/admin/reviews") return L.reviewQueue(env, ctx, subnav, url);
   if (path === "/admin/students") return studentsPage(env, ctx);
   if (path === "/admin/orders") return adminOrders(env, ctx, subnav(ctx.path));
   if (path === "/admin/team") return role === "admin" ? teamPage(env, ctx, url) : notFound(ctx);

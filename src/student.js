@@ -4,6 +4,7 @@ import * as A from "../../../shared/auth.js";
 import { renderMarkdown } from "../../../shared/markdown.js";
 import { render, csrf, videoEmbed, ngn, nonce } from "./ui.js";
 import { payCta, payFormHosts } from "./pay.js";
+import { certificateFor } from "./learning.js";
 
 const isStaff = (s) => !!s && (s.user.role === "admin" || s.user.role === "instructor");
 const safeNext = (n) => (typeof n === "string" && /^\/[^/\\]/.test(n) ? n : "/dashboard");
@@ -11,13 +12,13 @@ const iters = (env) => Number(env.AUTH_ITERATIONS) || A.DEFAULT_ITERATIONS;
 export const audit = (env, uid, action, detail = "") => env.DB.prepare("INSERT INTO audit (user_id, action, detail) VALUES (?, ?, ?)").bind(uid, action, String(detail).slice(0, 300)).run().catch(() => {});
 const noCookie = (res) => res;
 
-async function curriculum(env, courseId) {
-  const { results: mods } = await env.DB.prepare("SELECT id, title FROM modules WHERE course_id = ? ORDER BY position, id").bind(courseId).all();
+export async function curriculum(env, courseId) {
+  const { results: mods } = await env.DB.prepare("SELECT m.id, m.title, (m.assignment_md != '' OR EXISTS (SELECT 1 FROM quiz_questions q WHERE q.module_id = m.id)) AS checkpoint FROM modules m WHERE m.course_id = ? ORDER BY m.position, m.id").bind(courseId).all();
   const { results: les } = await env.DB.prepare("SELECT id, module_id, title, free_preview, duration_min FROM lessons WHERE course_id = ? ORDER BY position, id").bind(courseId).all();
   return mods.map((m) => ({ ...m, lessons: les.filter((l) => l.module_id === m.id) }));
 }
 
-async function enrolled(env, session, courseId) {
+export async function enrolled(env, session, courseId) {
   if (!session) return false;
   if (isStaff(session)) return true;
   return !!(await env.DB.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ?").bind(session.user.id, courseId).first());
@@ -53,8 +54,10 @@ export async function coursePage(env, ctx, slug) {
   else if (c.price_ngn > 0) cta = payCta(env, ctx, c);
   else if (!ctx.session) cta = `<a class="btn" href="/signup?next=${encodeURIComponent("/courses/" + c.slug)}">Sign up to start, free</a><p class="small muted" style="margin-top:8px">Already have an account? <a href="/login?next=${encodeURIComponent("/courses/" + c.slug)}">Log in</a></p>`;
   else cta = `<form method="post" action="/courses/${esc(c.slug)}/enroll">${csrf(ctx.session)}<button class="btn" type="submit">Start course, free</button></form>`;
-  const syll = curr.map((m) => `<div style="margin-bottom:18px"><h3 style="font-size:1.05rem">${esc(m.title)}</h3><ul style="list-style:none;padding:0;margin-top:8px">${m.lessons.map((l) => `<li style="padding:8px 0;border-bottom:1px solid #eee8dc" class="row sb"><span>${done.has(l.id) ? "&#10003; " : ""}${has || l.free_preview ? `<a href="/learn/${esc(c.slug)}/${l.id}" style="text-decoration:none;color:inherit">${esc(l.title)}</a>` : esc(l.title)}</span><span class="small muted">${l.free_preview && !has ? "Free preview" : l.duration_min ? l.duration_min + " min" : ""}${!has && !l.free_preview ? " &#128274;" : ""}</span></li>`).join("")}</ul></div>`).join("");
+  const syll = curr.map((m) => `<div style="margin-bottom:18px"><h3 style="font-size:1.05rem">${esc(m.title)}</h3><ul style="list-style:none;padding:0;margin-top:8px">${m.lessons.map((l) => `<li style="padding:8px 0;border-bottom:1px solid #eee8dc" class="row sb"><span>${done.has(l.id) ? "&#10003; " : ""}${has || l.free_preview ? `<a href="/learn/${esc(c.slug)}/${l.id}" style="text-decoration:none;color:inherit">${esc(l.title)}</a>` : esc(l.title)}</span><span class="small muted">${l.free_preview && !has ? "Free preview" : l.duration_min ? l.duration_min + " min" : ""}${!has && !l.free_preview ? " &#128274;" : ""}</span></li>`).join("")}${m.checkpoint ? `<li style="padding:8px 0;border-bottom:1px solid #eee8dc" class="row sb"><span>${has ? `<a href="/learn/${esc(c.slug)}/m/${m.id}" style="text-decoration:none;color:inherit">Checkpoint: quiz and assignment</a>` : "Checkpoint: quiz and assignment"}</span><span class="small muted">${!has ? " &#128274;" : ""}</span></li>` : ""}</ul></div>`).join("");
   const pct = all.length ? Math.round((done.size / all.length) * 100) : 0;
+  const cert = has && ctx.session ? await certificateFor(env, ctx.session.user, c) : null;
+  if (cert) cta = `<a class="btn" href="/certificates/${esc(cert.code)}">View your certificate</a><p style="margin-top:10px"><a class="small" href="/learn/${esc(c.slug)}/${(all[0] || {}).id}">Review the lessons</a></p>`;
   const body = `<section class="hero"><div class="wrap"><span class="eyebrow" style="color:var(--red-hi)">${esc(c.level)}${c.status !== "published" ? " &middot; DRAFT (staff only)" : ""}</span><h1>${esc(c.title)}</h1><p>${esc(c.summary)}</p></div></section>
 <section class="section"><div class="wrap split"><div><div class="prose">${renderMarkdown(c.description_md)}</div><h2 style="margin:36px 0 12px">Curriculum</h2>${syll || '<p class="muted">Lessons are being added.</p>'}</div>
 <aside class="card" style="position:sticky;top:84px">${courseCover(c)}${has && all.length ? `<div class="bar" style="margin-bottom:6px"><i style="width:${pct}%"></i></div><p class="small muted" style="margin-bottom:14px">${pct}% complete</p>` : ""}${cta}<p class="small muted" style="margin-top:14px">${all.length} lesson${all.length === 1 ? "" : "s"} &middot; ${esc(c.level)}</p></aside></div></section>`;
@@ -90,17 +93,19 @@ export async function lessonPage(env, ctx, slug, lessonId) {
     const { results } = await env.DB.prepare("SELECT p.lesson_id FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = ? AND l.course_id = ?").bind(ctx.session.user.id, c.id).all();
     results.forEach((r) => done.add(r.lesson_id));
   }
-  const side = curr.map((m) => `<h4>${esc(m.title)}</h4>${m.lessons.map((l) => `<a href="/learn/${esc(slug)}/${l.id}" class="${l.id === lesson.id ? "on" : ""}"${l.id === lesson.id ? ' aria-current="page"' : ""}><span class="tick">${done.has(l.id) ? "&#10003;" : ""}</span>${esc(l.title)}</a>`).join("")}`).join("");
+  const side = curr.map((m) => `<h4>${esc(m.title)}</h4>${m.lessons.map((l) => `<a href="/learn/${esc(slug)}/${l.id}" class="${l.id === lesson.id ? "on" : ""}"${l.id === lesson.id ? ' aria-current="page"' : ""}><span class="tick">${done.has(l.id) ? "&#10003;" : ""}</span>${esc(l.title)}</a>`).join("")}${m.checkpoint && has ? `<a href="/learn/${esc(slug)}/m/${m.id}"><span class="tick">&#9998;</span>Checkpoint: quiz and assignment</a>` : ""}`).join("");
+  const mod = curr.find((m) => m.id === lesson.module_id);
+  const toCheckpoint = has && mod && mod.checkpoint && mod.lessons[mod.lessons.length - 1]?.id === lesson.id;
   const isDone = done.has(lesson.id);
   const complete = has && ctx.session
     ? `<form method="post" action="/learn/${esc(slug)}/${lesson.id}/complete" style="display:inline">${csrf(ctx.session)}<button class="btn ${isDone ? "sec" : ""}" type="submit">${isDone ? "Completed. Undo" : "Mark complete"}</button></form>`
     : `<a class="btn" href="/courses/${esc(slug)}">Enrol to track progress</a>`;
-  const body = `<section class="section"><div class="wrap"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><div class="lesson-layout" style="margin-top:14px"><nav class="syll" aria-label="Course lessons">${side}</nav><article><h1 style="font-size:clamp(1.6rem,3.4vw,2.4rem);margin-bottom:18px">${esc(lesson.title)}</h1>${videoEmbed(lesson.video_url)}<div class="prose">${renderMarkdown(lesson.body_md)}</div><div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #e6e0d6"><div>${prev && (has || prev.free_preview) ? `<a class="btn sec sm" href="/learn/${esc(slug)}/${prev.id}">&larr; Previous</a>` : ""}</div><div class="row">${complete}${next && (has || next.free_preview) ? `<a class="btn sm" href="/learn/${esc(slug)}/${next.id}">Next &rarr;</a>` : ""}</div></div></article></div></div></section>`;
+  const body = `<section class="section"><div class="wrap"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><div class="lesson-layout" style="margin-top:14px"><nav class="syll" aria-label="Course lessons">${side}</nav><article><h1 style="font-size:clamp(1.6rem,3.4vw,2.4rem);margin-bottom:18px">${esc(lesson.title)}</h1>${videoEmbed(lesson.video_url)}<div class="prose">${renderMarkdown(lesson.body_md)}</div><div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #e6e0d6"><div>${prev && (has || prev.free_preview) ? `<a class="btn sec sm" href="/learn/${esc(slug)}/${prev.id}">&larr; Previous</a>` : ""}</div><div class="row">${complete}${toCheckpoint ? `<a class="btn sm" href="/learn/${esc(slug)}/m/${mod.id}">Module checkpoint &rarr;</a>` : next && (has || next.free_preview) ? `<a class="btn sm" href="/learn/${esc(slug)}/${next.id}">Next &rarr;</a>` : ""}</div></div></article></div></div></section>`;
   return render({ ...ctx, title: `${lesson.title} | ${c.title}`, body, desc: c.summary });
 }
 
 export async function toggleComplete(env, ctx, slug, lessonId) {
-  const l = await env.DB.prepare("SELECT l.id, l.course_id FROM lessons l JOIN courses c ON c.id = l.course_id WHERE l.id = ? AND c.slug = ?").bind(lessonId, slug).first();
+  const l = await env.DB.prepare("SELECT l.id, l.course_id, l.module_id FROM lessons l JOIN courses c ON c.id = l.course_id WHERE l.id = ? AND c.slug = ?").bind(lessonId, slug).first();
   if (!l || !(await enrolled(env, ctx.session, l.course_id))) return notFound(ctx);
   const done = await env.DB.prepare("SELECT 1 FROM progress WHERE user_id = ? AND lesson_id = ?").bind(ctx.session.user.id, l.id).first();
   if (done) await env.DB.prepare("DELETE FROM progress WHERE user_id = ? AND lesson_id = ?").bind(ctx.session.user.id, l.id).run();
@@ -108,6 +113,8 @@ export async function toggleComplete(env, ctx, slug, lessonId) {
   if (!done) {
     const { results } = await env.DB.prepare("SELECT l2.id FROM lessons l2 WHERE l2.course_id = ? ORDER BY (SELECT position FROM modules m WHERE m.id = l2.module_id), l2.position, l2.id").bind(l.course_id).all();
     const idx = results.findIndex((r) => r.id === l.id);
+    const lastInModule = await env.DB.prepare("SELECT id FROM lessons WHERE module_id = ? ORDER BY position DESC, id DESC LIMIT 1").bind(l.module_id).first();
+    if (lastInModule && lastInModule.id === l.id && (await env.DB.prepare("SELECT 1 FROM modules m WHERE m.id = ? AND (m.assignment_md != '' OR EXISTS (SELECT 1 FROM quiz_questions q WHERE q.module_id = m.id))").bind(l.module_id).first())) return redirect(`/learn/${slug}/m/${l.module_id}`);
     if (results[idx + 1]) return redirect(`/learn/${slug}/${results[idx + 1].id}`);
   }
   return redirect(`/learn/${slug}/${l.id}`);
@@ -118,11 +125,12 @@ export async function dashboard(env, ctx) {
   const { results } = await env.DB.prepare(
     `SELECT c.id, c.slug, c.title, c.summary, c.cover,
       (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS total,
-      (SELECT COUNT(*) FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = ? AND l.course_id = c.id) AS done
+      (SELECT COUNT(*) FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = ? AND l.course_id = c.id) AS done,
+      (SELECT code FROM certificates ce WHERE ce.user_id = ? AND ce.course_id = c.id) AS cert
      FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.user_id = ? AND c.status = 'published' ORDER BY e.created_at DESC`,
-  ).bind(ctx.session.user.id, ctx.session.user.id).all();
+  ).bind(ctx.session.user.id, ctx.session.user.id, ctx.session.user.id).all();
   const list = results.length
-    ? `<div class="grid g3">${results.map((c) => { const pct = c.total ? Math.round((c.done / c.total) * 100) : 0; return `<a class="card" href="/courses/${esc(c.slug)}">${courseCover(c)}<h3>${esc(c.title)}</h3><div class="bar" style="margin:14px 0 6px"><i style="width:${pct}%"></i></div><span class="small muted">${c.done} of ${c.total} lessons &middot; ${pct}%</span></a>`; }).join("")}</div>`
+    ? `<div class="grid g3">${results.map((c) => { const pct = c.total ? Math.round((c.done / c.total) * 100) : 0; return `<a class="card" href="/courses/${esc(c.slug)}">${courseCover(c)}<h3>${esc(c.title)}</h3><div class="bar" style="margin:14px 0 6px"><i style="width:${pct}%"></i></div><span class="small muted">${c.done} of ${c.total} lessons &middot; ${pct}%${c.cert ? " &middot; certificate earned" : ""}</span></a>`; }).join("")}</div>`
     : `<div class="card" style="text-align:center;padding:40px"><h3>You have not started a course yet</h3><p class="muted" style="margin:8px 0 18px">Pick a course and start learning.</p><a class="btn" href="/">Browse courses</a></div>`;
   return render({ ...ctx, title: "My learning | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap"><h1 style="font-size:2rem;margin-bottom:6px">My learning</h1><p class="muted" style="margin-bottom:24px">Welcome${ctx.session.user.name ? ", " + esc(ctx.session.user.name) : ""}. <a href="/orders">My payments</a></p>${list}</div></section>` });
 }
