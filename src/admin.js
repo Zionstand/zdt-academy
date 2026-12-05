@@ -6,11 +6,13 @@ import { render, csrf, ngn } from "./ui.js";
 import { audit, notFound } from "./student.js";
 import { adminOrders, payMode } from "./pay.js";
 import * as L from "./learning.js";
+import * as E from "./emailadmin.js";
+import { sendTemplate, siteUrl } from "./mail.js";
 
 const back = (path, ok, err) => redirect(`${path}?${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
 const int = (v, d = 0) => { const n = parseInt(String(v), 10); return Number.isFinite(n) ? n : d; };
 const wrap = (inner) => `<section class="section"><div class="wrap">${inner}</div></section>`;
-const subnav = (path) => `<div class="row" style="margin-bottom:22px">${[["/admin/", "Overview"], ["/admin/courses", "Courses"], ["/admin/progress", "Progress"], ["/admin/reviews", "Reviews"], ["/admin/students", "Students"], ["/admin/orders", "Orders"], ["/admin/team", "Team"]].map(([h, l]) => `<a class="btn ${path === h || (h !== "/admin/" && path.startsWith(h)) ? "" : "sec"} sm" href="${h}">${l}</a>`).join("")}</div>`;
+const subnav = (path) => `<div class="row" style="margin-bottom:22px">${[["/admin/", "Overview"], ["/admin/courses", "Courses"], ["/admin/progress", "Progress"], ["/admin/reviews", "Reviews"], ["/admin/students", "Students"], ["/admin/orders", "Orders"], ["/admin/emails", "Emails"], ["/admin/team", "Team"]].map(([h, l]) => `<a class="btn ${path === h || (h !== "/admin/" && path.startsWith(h)) ? "" : "sec"} sm" href="${h}">${l}</a>`).join("")}</div>`;
 
 const PREVIEW_JS = `(function(){var f=document.querySelector('form[data-csrf]'),csrf=f.dataset.csrf,md=document.getElementById('md'),pv=document.getElementById('pv'),t;function go(){clearTimeout(t);t=setTimeout(function(){fetch('/admin/preview',{method:'POST',headers:{'content-type':'application/json','x-csrf':csrf},body:JSON.stringify({md:md.value})}).then(function(r){return r.json()}).then(function(d){pv.innerHTML=d.html}).catch(function(){})},300)}md.addEventListener('input',go);go()})();`;
 
@@ -131,9 +133,11 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
     if (path === "/admin/lessons/delete") { const cid = int(f.get("course_id")); await env.DB.prepare("DELETE FROM lessons WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).run(); return back(`/admin/courses/${cid}`, "Lesson deleted."); }
     if (path === "/admin/enroll") {
       const cid = int(f.get("course_id")), email = String(f.get("email") || "").trim().toLowerCase();
-      const u = await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first();
+      const u = await env.DB.prepare("SELECT id, email, name FROM users WHERE email = ?").bind(email).first();
       if (!u) return back(`/admin/courses/${cid}`, "", "No account with that email. Ask them to sign up first.");
-      await env.DB.prepare("INSERT INTO enrollments (user_id, course_id, source) VALUES (?,?,'granted') ON CONFLICT(user_id, course_id) DO NOTHING").bind(u.id, cid).run();
+      const ins = await env.DB.prepare("INSERT INTO enrollments (user_id, course_id, source) VALUES (?,?,'granted') ON CONFLICT(user_id, course_id) DO NOTHING").bind(u.id, cid).run();
+      const c = await env.DB.prepare("SELECT title, slug, status FROM courses WHERE id = ?").bind(cid).first();
+      if (ins.meta?.changes && c && c.status === "published") { const p = sendTemplate(env, "enrolled", u, { course: c.title, link: `${siteUrl(env)}/courses/${c.slug}` }, { dedupe: `enrolled:${u.id}:${cid}` }); if (ctx.wait) ctx.wait(p); else await p; }
       await audit(env, ctx.session.user.id, "access_granted", `${email} -> course ${cid}`);
       return back(`/admin/courses/${cid}`, "Access granted.");
     }
@@ -146,6 +150,8 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
     if (path === "/admin/modules/checkpoint") return L.moduleCheckpointSave(env, ctx, f);
     if (path === "/admin/reviews/save") return L.reviewSave(env, ctx, f);
     if (role !== "admin") return notFound(ctx);
+    if (path === "/admin/emails/save") return E.emailSave(env, ctx, f);
+    if (path === "/admin/emails/announce") return E.announce(env, ctx, f);
     if (path === "/admin/invite") {
       const token = await A.createSetupToken(env.DB, f.get("role") === "admin" ? "admin" : "instructor", 24);
       await audit(env, ctx.session.user.id, "invite_created", String(f.get("role")));
@@ -174,6 +180,8 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
   if (path === "/admin/students") return studentsPage(env, ctx);
   if (path === "/admin/orders") return adminOrders(env, ctx, subnav(ctx.path));
   if (path === "/admin/team") return role === "admin" ? teamPage(env, ctx, url) : notFound(ctx);
+  if (path === "/admin/emails") return role === "admin" ? E.emailsPage(env, ctx, subnav) : notFound(ctx);
+  if ((mm = path.match(/^\/admin\/emails\/([a-z_]+)$/))) return role === "admin" ? (await E.emailEditor(env, ctx, subnav, mm[1])) || notFound(ctx) : notFound(ctx);
   return notFound(ctx);
 }
 

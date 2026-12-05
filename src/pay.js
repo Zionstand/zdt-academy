@@ -5,6 +5,7 @@
 import { esc, redirect } from "../../../shared/html.js";
 import * as A from "../../../shared/auth.js";
 import { render, csrf, ngn } from "./ui.js";
+import { sendTemplate, siteUrl } from "./mail.js";
 
 // Hosts a checkout form may redirect to (the CSP form-action list also governs the redirect after submit).
 export const payFormHosts = (env) => (payEnabled(env) ? "https://checkout.paystack.com" + (/^http:\/\/localhost/.test(env.PAYSTACK_API || "") ? " " + new URL(env.PAYSTACK_API).origin : "") : "");
@@ -93,6 +94,8 @@ export async function fulfil(env, reference, tx) {
     env.DB.prepare("UPDATE orders SET status='paid', paid_at=datetime('now'), provider_id=?, note='' WHERE reference = ? AND status != 'paid'").bind(String(tx.id || ""), reference),
   ]);
   await audit(env, o.user_id, "payment_received", `${reference} ${o.amount_kobo / 100} NGN ${o.course_title}`);
+  const u = await env.DB.prepare("SELECT u.id, u.email, u.name, c.slug FROM users u JOIN courses c ON c.id = ? WHERE u.id = ?").bind(o.course_id, o.user_id).first();
+  if (u) await sendTemplate(env, "payment", u, { course: o.course_title, amount: ngn(Math.round(o.amount_kobo / 100)), reference, link: `${siteUrl(env)}/courses/${u.slug}` }, { dedupe: `payment:${reference}` });
   return { result: "paid", order: o };
 }
 

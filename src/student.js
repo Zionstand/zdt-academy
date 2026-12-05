@@ -5,6 +5,7 @@ import { renderMarkdown } from "../../../shared/markdown.js";
 import { render, csrf, videoEmbed, ngn, nonce } from "./ui.js";
 import { payCta, payFormHosts } from "./pay.js";
 import { certificateFor } from "./learning.js";
+import { sendTemplate, siteUrl, later, mailMode } from "./mail.js";
 
 const isStaff = (s) => !!s && (s.user.role === "admin" || s.user.role === "instructor");
 const safeNext = (n) => (typeof n === "string" && /^\/[^/\\]/.test(n) ? n : "/dashboard");
@@ -65,11 +66,12 @@ export async function coursePage(env, ctx, slug) {
 }
 
 export async function enroll(env, ctx, slug) {
-  const c = await env.DB.prepare("SELECT id, price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(slug).first();
+  const c = await env.DB.prepare("SELECT id, title, price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(slug).first();
   if (!c) return notFound(ctx);
   if (c.price_ngn > 0) return redirect(`/courses/${slug}`);
-  await env.DB.prepare("INSERT OR IGNORE INTO enrollments (user_id, course_id, source) VALUES (?, ?, 'free')").bind(ctx.session.user.id, c.id).run();
+  const ins = await env.DB.prepare("INSERT OR IGNORE INTO enrollments (user_id, course_id, source) VALUES (?, ?, 'free')").bind(ctx.session.user.id, c.id).run();
   const first = await env.DB.prepare("SELECT id FROM lessons WHERE course_id = ? ORDER BY (SELECT position FROM modules m WHERE m.id = lessons.module_id), position, id LIMIT 1").bind(c.id).first();
+  if (ins.meta?.changes) await later(ctx, sendTemplate(env, "enrolled", ctx.session.user, { course: c.title, link: `${siteUrl(env)}${first ? `/learn/${slug}/${first.id}` : `/courses/${slug}`}` }, { dedupe: `enrolled:${ctx.session.user.id}:${c.id}` }));
   return redirect(first ? `/learn/${slug}/${first.id}` : `/courses/${slug}`);
 }
 
@@ -139,7 +141,7 @@ export async function dashboard(env, ctx) {
 const box = (inner) => `<div class="authbox"><div class="card">${inner}</div></div>`;
 
 export function loginPage(ctx, { next = "", msg = "", email = "", status = 200 } = {}) {
-  return render({ ...ctx, status, title: "Log in | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Log in</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/login"><input type="hidden" name="next" value="${esc(next)}"><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(email)}" autocomplete="username" required autofocus><label for="p">Password</label><input id="p" type="password" name="password" autocomplete="current-password" required><p style="margin-top:20px"><button class="btn" type="submit">Log in</button></p></form><p class="small muted" style="margin-top:16px">New here? <a href="/signup${next ? "?next=" + encodeURIComponent(next) : ""}">Create a free account</a>. Forgot your password? <a href="https://zionstand.com/contact/">Contact us</a> and we will send a reset link.</p>`) });
+  return render({ ...ctx, status, title: "Log in | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Log in</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/login"><input type="hidden" name="next" value="${esc(next)}"><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(email)}" autocomplete="username" required autofocus><label for="p">Password</label><input id="p" type="password" name="password" autocomplete="current-password" required><p style="margin-top:20px"><button class="btn" type="submit">Log in</button></p></form><p class="small muted" style="margin-top:16px">New here? <a href="/signup${next ? "?next=" + encodeURIComponent(next) : ""}">Create a free account</a>. <a href="/forgot">Forgot your password?</a></p>`) });
 }
 
 export async function loginPost(request, env, ctx) {
@@ -176,6 +178,7 @@ export async function signupPost(request, env, ctx) {
   const h = await A.hashPassword(pw, iters(env));
   const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role) VALUES (?, ?, ?, ?, ?, 'student')").bind(email, name, h.hash, h.salt, h.iterations).run();
   await audit(env, r.meta.last_row_id, "signup", email);
+  await later(ctx, sendTemplate(env, "welcome", { id: r.meta.last_row_id, email, name }, { link: `${siteUrl(env)}/` }, { dedupe: `welcome:${r.meta.last_row_id}` }));
   return redirect(next, 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id)) });
 }
 
@@ -221,8 +224,10 @@ export async function setupPost(request, env, ctx, reset) {
   return redirect(reset ? "/dashboard" : "/admin/", 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, uid)) });
 }
 
-export function accountPage(ctx, flash) {
-  return render({ ...ctx, title: "Account | Zionstand Academy", robots: "noindex", flash, body: `<section class="section"><div class="wrap" style="max-width:520px"><h1 style="font-size:1.8rem">Account</h1><p class="muted">${esc(ctx.session.user.email)}</p><form method="post" action="/account" class="card" style="margin-top:18px">${csrf(ctx.session)}<label for="c">Current password</label><input id="c" type="password" name="current" autocomplete="current-password" required><label for="n">New password (10 characters or more)</label><input id="n" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="n2">Repeat new password</label><input id="n2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:18px"><button class="btn" type="submit">Change password</button></p></form></div></section>` });
+export async function accountPage(env, ctx, flash) {
+  const u = await env.DB.prepare("SELECT email_opt_out FROM users WHERE id = ?").bind(ctx.session.user.id).first();
+  const prefs = `<form method="post" action="/account/emails" class="card" style="margin-top:18px">${csrf(ctx.session)}<h2 style="font-size:1.2rem">Emails</h2><p class="small muted" style="margin:6px 0 4px">We always send account emails, such as receipts, password resets and your certificate.</p><label style="display:flex;gap:10px;align-items:flex-start;font-weight:400"><input type="checkbox" name="reminders" value="1" ${u && u.email_opt_out ? "" : "checked"} style="width:auto;margin-top:5px"> <span>Send me lesson reminders and news about my courses</span></label><p style="margin-top:14px"><button class="btn sec" type="submit">Save email settings</button></p></form>`;
+  return render({ ...ctx, title: "Account | Zionstand Academy", robots: "noindex", flash, body: `<section class="section"><div class="wrap" style="max-width:520px"><h1 style="font-size:1.8rem">Account</h1><p class="muted">${esc(ctx.session.user.email)}</p>${prefs}<form method="post" action="/account" class="card" style="margin-top:18px"><h2 style="font-size:1.2rem">Change password</h2>${csrf(ctx.session)}<label for="c">Current password</label><input id="c" type="password" name="current" autocomplete="current-password" required><label for="n">New password (10 characters or more)</label><input id="n" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="n2">Repeat new password</label><input id="n2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:18px"><button class="btn" type="submit">Change password</button></p></form></div></section>` });
 }
 
 export async function accountPost(env, ctx, f, request) {
@@ -237,6 +242,40 @@ export async function accountPost(env, ctx, f, request) {
   await env.DB.prepare("UPDATE users SET pw_hash=?, pw_salt=?, iterations=? WHERE id=?").bind(h.hash, h.salt, h.iterations, u.id).run();
   await env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").bind(u.id, await A.sha256(A.parseCookies(request)[A.COOKIE] || "")).run();
   return redirect("/account?ok=" + encodeURIComponent("Password changed. Other sessions were signed out."));
+}
+
+export async function emailPrefsPost(env, ctx, f) {
+  await env.DB.prepare("UPDATE users SET email_opt_out = ? WHERE id = ?").bind(f.get("reminders") ? 0 : 1, ctx.session.user.id).run();
+  return redirect("/account?ok=" + encodeURIComponent(f.get("reminders") ? "Lesson reminders are on." : "Lesson reminders are off."));
+}
+
+// ---------- forgot password (needs email) ----------
+export function forgotPage(env, ctx, { msg = "", sent = false, status = 200 } = {}) {
+  const off = mailMode(env) === "off";
+  const inner = sent
+    ? `<h1 style="font-size:1.6rem">Check your email</h1><p class="muted" style="margin-top:8px">If that email has an account, we have sent a link to set a new password. It works once and expires in 2 hours. Check your spam folder too.</p><p style="margin-top:16px"><a href="/login">Back to log in</a></p>`
+    : off
+      ? `<h1 style="font-size:1.6rem">Forgot your password?</h1><p class="muted" style="margin-top:8px">Contact the Zionstand Academy team and we will send you a reset link.</p>`
+      : `<h1 style="font-size:1.6rem">Forgot your password?</h1><p class="muted small" style="margin-top:6px">Enter your email and we will send you a link to set a new one.</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/forgot"><label for="e">Email</label><input id="e" type="email" name="email" autocomplete="username" required><p style="margin-top:20px"><button class="btn" type="submit">Send reset link</button></p></form><p class="small muted" style="margin-top:16px"><a href="/login">Back to log in</a></p>`;
+  return render({ ...ctx, status, title: "Reset your password | Zionstand Academy", robots: "noindex", body: box(inner) });
+}
+
+export async function forgotPost(request, env, ctx) {
+  if (!A.originOk(request)) return new Response("Forbidden", { status: 403 });
+  const f = await request.formData();
+  const email = String(f.get("email") || "").trim().toLowerCase();
+  if (!A.emailOk(email)) return forgotPage(env, ctx, { msg: "Enter a valid email address.", status: 400 });
+  const ipKey = "fp:" + A.clientIp(request), mailKey = "fpe:" + email;
+  if ((await A.rateLimited(env.DB, ipKey, 5, 3600)) || (await A.rateLimited(env.DB, mailKey, 3, 3600))) return forgotPage(env, ctx, { msg: "Too many requests. Try again in an hour.", status: 429 });
+  await A.recordFailure(env.DB, ipKey);
+  await A.recordFailure(env.DB, mailKey);
+  const u = await env.DB.prepare("SELECT id, email, name FROM users WHERE email = ?").bind(email).first();
+  if (u) {
+    const token = await A.createSetupToken(env.DB, `reset:${u.id}`, 2);
+    await audit(env, u.id, "reset_requested", email);
+    await later(ctx, sendTemplate(env, "password_reset", u, { link: `${siteUrl(env)}/reset?token=${token}` }));
+  }
+  return forgotPage(env, ctx, { sent: true });
 }
 
 export function notFound(ctx) {
