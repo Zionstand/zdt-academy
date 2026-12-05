@@ -3,6 +3,7 @@
 // Sections switch themselves on and off by date (Lagos time), so nothing stale shows after a deadline.
 import { esc } from "../shared/html.js";
 import { render, ngn } from "./ui.js";
+import { upcomingForSitemap } from "./events.js";
 
 export const LAUNCH = {
   freeCourse: "ai-literacy-in-7-days",
@@ -170,7 +171,7 @@ export async function courses(env, ctx) {
 
 export async function sitemap(env, origin) {
   const live = await published(env);
-  const urls = ["/", "/courses", "/workshop", ...live.map((c) => `/courses/${c.slug}`), "/terms", "/privacy", "/refunds"];
+  const urls = ["/", "/courses", "/workshop", ...live.map((c) => `/courses/${c.slug}`), "/events", ...(await upcomingForSitemap(env)), "/terms", "/privacy", "/refunds"];
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${esc(origin + u)}</loc></url>`).join("")}</urlset>`;
   return new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" } });
 }

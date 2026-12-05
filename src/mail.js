@@ -79,6 +79,13 @@ export const TEMPLATES = {
     body: "Hi {{first_name}},\n\nNew on your Zionstand Academy badge shelf: **{{badge}}**.\n\n{{description}}\n\nKeep going. There are more to collect.",
     vars: ["first_name", "name", "badge", "description", "link"],
   },
+  event_registered: {
+    label: "Event registration", when: "When someone registers for a free event on /events.", kind: "account",
+    subject: "You are registered: {{event}}",
+    cta: "Join the session",
+    body: "Hi {{first_name}},\n\nYou are registered for **{{event}}**.\n\n**When:** {{when}}\n\n**Where:** {{where}}\n\nThe button below takes you straight to the session at start time. Save this email, and add the event to your calendar from the event page so you get a reminder.\n\nSee you there.",
+    vars: ["first_name", "name", "event", "when", "where", "link"],
+  },
   announcement: {
     label: "Message to learners", when: "Sent by an admin from the Emails page. The subject and text are written each time.", kind: "reminder",
     subject: "{{subject}}", cta: "", body: "{{message}}", vars: ["first_name", "name", "course"], fixed: true,

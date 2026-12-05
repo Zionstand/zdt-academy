@@ -10,11 +10,12 @@ import * as E from "./emailadmin.js";
 import * as BG from "./badges.js";
 import { sendTemplate, siteUrl } from "./mail.js";
 import { workshopAdmin, workshopCsv } from "./workshop.js";
+import * as EV from "./events.js";
 
 const back = (path, ok, err) => redirect(`${path}?${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
 const int = (v, d = 0) => { const n = parseInt(String(v), 10); return Number.isFinite(n) ? n : d; };
 const wrap = (inner) => `<section class="section"><div class="wrap">${inner}</div></section>`;
-const subnav = (path) => `<div class="row" style="margin-bottom:22px">${[["/admin/", "Overview"], ["/admin/courses", "Courses"], ["/admin/progress", "Progress"], ["/admin/reviews", "Reviews"], ["/admin/students", "Students"], ["/admin/orders", "Orders"], ["/admin/workshop", "Workshop"], ["/admin/badges", "Badges"], ["/admin/emails", "Emails"], ["/admin/team", "Team"]].map(([h, l]) => `<a class="btn ${path === h || (h !== "/admin/" && path.startsWith(h)) ? "" : "sec"} sm" href="${h}">${l}</a>`).join("")}</div>`;
+const subnav = (path) => `<div class="row" style="margin-bottom:22px">${[["/admin/", "Overview"], ["/admin/courses", "Courses"], ["/admin/progress", "Progress"], ["/admin/reviews", "Reviews"], ["/admin/students", "Students"], ["/admin/orders", "Orders"], ["/admin/workshop", "Workshop"], ["/admin/events", "Events"], ["/admin/badges", "Badges"], ["/admin/emails", "Emails"], ["/admin/team", "Team"]].map(([h, l]) => `<a class="btn ${path === h || (h !== "/admin/" && path.startsWith(h)) ? "" : "sec"} sm" href="${h}">${l}</a>`).join("")}</div>`;
 
 const PREVIEW_JS = `(function(){var f=document.querySelector('form[data-csrf]'),csrf=f.dataset.csrf,md=document.getElementById('md'),pv=document.getElementById('pv'),t;function go(){clearTimeout(t);t=setTimeout(function(){fetch('/admin/preview',{method:'POST',headers:{'content-type':'application/json','x-csrf':csrf},body:JSON.stringify({md:md.value})}).then(function(r){return r.json()}).then(function(d){pv.innerHTML=d.html}).catch(function(){})},300)}md.addEventListener('input',go);go()})();`;
 
@@ -149,6 +150,8 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
       await audit(env, ctx.session.user.id, "access_removed", `user ${uid} course ${cid}`);
       return back(`/admin/courses/${cid}`, "Access removed.");
     }
+    if (path === "/admin/events/save") return EV.adminEventSave(env, ctx, f);
+    if (path === "/admin/events/delete") return EV.adminEventDelete(env, ctx, f);
     if (path === "/admin/modules/checkpoint") return L.moduleCheckpointSave(env, ctx, f);
     if (path === "/admin/reviews/save") return L.reviewSave(env, ctx, f);
     if (path === "/admin/badges/award") return BG.adminBadgeAward(env, ctx, f);
@@ -181,6 +184,10 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
   if ((mm = path.match(/^\/admin\/courses\/(\d+)\/progress\.csv$/))) return L.courseProgressCsv(env, Number(mm[1]));
   if (path === "/admin/progress") return L.progressIndex(env, ctx, subnav);
   if (path === "/admin/reviews") return L.reviewQueue(env, ctx, subnav, url);
+  if (path === "/admin/events") return EV.adminEvents(env, ctx, subnav, url);
+  if (path === "/admin/events/new") return EV.adminEventEditor(env, ctx, subnav, 0);
+  if ((mm = path.match(/^\/admin\/events\/(\d+)$/))) return (await EV.adminEventEditor(env, ctx, subnav, Number(mm[1]))) || notFound(ctx);
+  if ((mm = path.match(/^\/admin\/events\/(\d+)\/registrations\.csv$/))) return EV.registrationsCsv(env, Number(mm[1]));
   if (path === "/admin/students") return studentsPage(env, ctx);
   if (path === "/admin/workshop") return workshopAdmin(env, ctx, subnav);
   if (path === "/admin/workshop.csv") return workshopCsv(env);
