@@ -3,6 +3,7 @@ import { esc, redirect } from "../../../shared/html.js";
 import { renderMarkdown } from "../../../shared/markdown.js";
 import { render, csrf } from "./ui.js";
 import { notFound, audit, enrolled, curriculum } from "./student.js";
+import { sendTemplate, siteUrl } from "./mail.js";
 
 const int = (v, d = 0) => { const n = parseInt(String(v), 10); return Number.isFinite(n) ? n : d; };
 const back = (path, ok, err) => redirect(`${path}${path.includes("?") ? "&" : "?"}${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
@@ -76,9 +77,13 @@ export async function certificateFor(env, user, course) {
   if (have) return have;
   const st = await courseStatus(env, user.id, course.id);
   if (!st.complete) return null;
-  await env.DB.prepare("INSERT OR IGNORE INTO certificates (code, user_id, course_id, learner_name, course_title) VALUES (?, ?, ?, ?, ?)").bind(newCode(), user.id, course.id, user.name || user.email, course.title).run();
-  await audit(env, user.id, "certificate_issued", course.title);
-  return env.DB.prepare("SELECT code, issued_at FROM certificates WHERE user_id = ? AND course_id = ?").bind(user.id, course.id).first();
+  const ins = await env.DB.prepare("INSERT OR IGNORE INTO certificates (code, user_id, course_id, learner_name, course_title) VALUES (?, ?, ?, ?, ?)").bind(newCode(), user.id, course.id, user.name || user.email, course.title).run();
+  const cert = await env.DB.prepare("SELECT code, issued_at FROM certificates WHERE user_id = ? AND course_id = ?").bind(user.id, course.id).first();
+  if (ins.meta?.changes && cert) {
+    await audit(env, user.id, "certificate_issued", course.title);
+    await sendTemplate(env, "certificate", user, { course: course.title, code: cert.code, link: `${siteUrl(env)}/certificates/${cert.code}` }, { dedupe: `certificate:${cert.code}` });
+  }
+  return cert;
 }
 
 // ---------- learner: module checkpoint ----------
@@ -250,8 +255,14 @@ export async function reviewQueue(env, ctx, subnav, url) {
 export async function reviewSave(env, ctx, f) {
   const id = int(f.get("id")), status = f.get("status") === "needs_work" ? "needs_work" : "passed";
   const show = ["submitted", "needs_work", "passed"].includes(f.get("back")) ? f.get("back") : "submitted";
-  await env.DB.prepare("UPDATE submissions SET status = ?, feedback_md = ?, reviewed_at = datetime('now') WHERE id = ?").bind(status, String(f.get("feedback_md") || "").trim().slice(0, 10000), id).run();
+  const feedback = String(f.get("feedback_md") || "").trim().slice(0, 10000);
+  await env.DB.prepare("UPDATE submissions SET status = ?, feedback_md = ?, reviewed_at = datetime('now') WHERE id = ?").bind(status, feedback, id).run();
   await audit(env, ctx.session.user.id, "submission_reviewed", `${id}: ${status}`);
+  const s = await env.DB.prepare("SELECT s.module_id, u.id, u.email, u.name, m.title AS module_title, c.title AS course_title, c.slug FROM submissions s JOIN users u ON u.id = s.user_id JOIN modules m ON m.id = s.module_id JOIN courses c ON c.id = m.course_id WHERE s.id = ?").bind(id).first();
+  if (s) {
+    const p = sendTemplate(env, "assignment_feedback", { id: s.id, email: s.email, name: s.name }, { course: s.course_title, module: s.module_title, result: status === "passed" ? "Passed" : "Needs a little more work", feedback: feedback ? `Feedback from your instructor:\n\n${feedback}` : "", link: `${siteUrl(env)}/learn/${s.slug}/m/${s.module_id}` });
+    if (ctx.wait) ctx.wait(p); else await p;
+  }
   return back(`/admin/reviews?status=${show}`, status === "passed" ? "Marked as passed." : "Sent back with your feedback.");
 }
 
