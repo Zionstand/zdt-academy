@@ -28,35 +28,50 @@ export const LAUNCH = {
 export const TRACKS = [
   { id: "ai", title: "AI and automation", blurb: "Use AI and automation safely and productively, from first prompts to working team use cases.",
     courses: [
-      { slug: "ai-literacy-in-7-days", title: "AI Literacy in 7 Days", level: "Beginner", summary: "A free 7 day introduction to AI and how to use it safely at work and at home." },
-      { slug: "ai-for-everyday-work", title: "AI for Everyday Work", level: "Beginner", summary: "Use AI to write, research, summarise and decide faster at work, with clear rules on what to trust." },
-      { slug: "practical-ai-skills", title: "Practical AI Skills", level: "Intermediate", summary: "Advanced prompting, custom assistants, and AI for documents, images and video." },
-      { slug: "automation-essentials", title: "Automation Essentials", level: "Intermediate", summary: "Connect your tools and remove repetitive tasks with Make, Zapier and Google Sheets." },
+      { price: "free", slug: "ai-literacy-in-7-days", title: "AI Literacy in 7 Days", level: "Beginner", summary: "A free 7 day introduction to AI and how to use it safely at work and at home." },
+      { price: "paid", slug: "ai-for-everyday-work", title: "AI for Everyday Work", level: "Beginner", summary: "Use AI to write, research, summarise and decide faster at work, with clear rules on what to trust." },
+      { price: "paid", slug: "practical-ai-skills", title: "Practical AI Skills", level: "Intermediate", summary: "Advanced prompting, custom assistants, and AI for documents, images and video." },
+      { price: "paid", slug: "automation-essentials", title: "Automation Essentials", level: "Intermediate", summary: "Connect your tools and remove repetitive tasks with Make, Zapier and Google Sheets." },
     ] },
   { id: "infra", title: "Digital infrastructure and cloud", blurb: "How modern businesses run on cloud, networks, domains, email and secure systems, and how to look after them.",
     courses: [
-      { slug: "", title: "Cloud and infrastructure fundamentals", level: "Beginner", summary: "Cloud services, hosting, domains, DNS and email explained for people who run or support a business." },
-      { slug: "", title: "Cyber hygiene for every team", level: "Beginner", summary: "Passwords, phishing, backups and safe data handling, in plain language." },
+      { price: "paid", slug: "", title: "Cloud and infrastructure fundamentals", level: "Beginner", summary: "Cloud services, hosting, domains, DNS and email explained for people who run or support a business." },
+      { price: "paid", slug: "", title: "Networks and connectivity essentials", level: "Intermediate", summary: "Office networks, Wi-Fi, internet links, VPNs and the basics of keeping them reliable." },
     ] },
   { id: "managed", title: "Managed IT and business systems", blurb: "Keep a business's technology running: support, monitoring, renewals, devices and the tools teams depend on.",
     courses: [
-      { slug: "", title: "Running IT for a small business", level: "Intermediate", summary: "Devices, accounts, licences, backups, monitoring and support, without an IT department." },
-      { slug: "", title: "Microsoft 365 and Google Workspace admin", level: "Intermediate", summary: "Set up users, shared drives, security and email for a team." },
+      { price: "paid", slug: "", title: "Running IT for a small business", level: "Intermediate", summary: "Devices, accounts, licences, backups, monitoring and support, without an IT department." },
+      { price: "paid", slug: "", title: "Microsoft 365 and Google Workspace admin", level: "Intermediate", summary: "Set up users, shared drives, security and email for a team." },
     ] },
   { id: "digital", title: "Digital skills and operations", blurb: "The everyday digital skills every job now expects, and the operations that keep digital work flowing.",
     courses: [
-      { slug: "digital-skills-for-the-modern-worker", title: "Digital Skills for the Modern Worker", level: "Beginner", summary: "Cloud documents, remote collaboration, video meetings, digital presentations and online safety." },
-      { slug: "grow-your-business-with-ai", title: "Grow Your Business with AI", level: "Beginner", summary: "Find customers, sell online and serve customers faster with AI and simple digital tools." },
+      { price: "paid", slug: "digital-skills-for-the-modern-worker", title: "Digital Skills for the Modern Worker", level: "Beginner", summary: "Cloud documents, remote collaboration, video meetings, digital presentations and online safety." },
+      { price: "paid", slug: "grow-your-business-with-ai", title: "Grow Your Business with AI", level: "Beginner", summary: "Find customers, sell online and serve customers faster with AI and simple digital tools." },
+    ] },
+  { id: "security", title: "Cybersecurity and IT governance", blurb: "Protect people, data and systems, and meet obligations such as the Nigeria Data Protection Act.",
+    courses: [
+      { price: "free", slug: "", title: "Cyber hygiene for every team", level: "Beginner", summary: "Passwords, phishing, backups and safe data handling, in plain language." },
+      { price: "paid", slug: "", title: "Data protection and NDPA compliance", level: "Intermediate", summary: "What the NDPA asks of organisations, and the policies, records and habits that meet it." },
+    ] },
+  { id: "data", title: "Data and analytics", blurb: "Turn business data into decisions, from spreadsheets to dashboards.",
+    courses: [
+      { price: "free", slug: "", title: "Spreadsheets for business", level: "Beginner", summary: "Excel and Google Sheets skills that save hours: formulas, tables, charts and clean data." },
+      { price: "paid", slug: "", title: "Dashboards and reporting", level: "Intermediate", summary: "Build reports and dashboards your managers will actually use." },
+    ] },
+  { id: "web", title: "Websites and online presence", blurb: "Get a business found and trusted online: websites, domains, search and social.",
+    courses: [
+      { price: "free", slug: "", title: "Get your business online", level: "Beginner", summary: "Domains, a simple website, Google Business Profile and professional email, step by step." },
+      { price: "paid", slug: "", title: "Build a website with SiteStand", level: "Beginner", summary: "Plan, build and launch a business website with Zionstand's AI website builder." },
     ] },
   { id: "transform", title: "Digital transformation and architecture", blurb: "Lead change: strategy, architecture, DevOps and the people side of transformation, from Zionstand's consulting practice.",
     courses: [
-      { slug: "digital-transformation-foundations", title: "Digital Transformation Foundations", level: "Beginner", summary: "What transformation really means, and how people, culture, process and technology fit together." },
-      { slug: "", title: "DevOps and delivery foundations", level: "Intermediate", summary: "CI/CD, infrastructure as code and the team practices behind faster, safer delivery." },
+      { price: "paid", slug: "digital-transformation-foundations", title: "Digital Transformation Foundations", level: "Beginner", summary: "What transformation really means, and how people, culture, process and technology fit together." },
+      { price: "paid", slug: "", title: "DevOps and delivery foundations", level: "Intermediate", summary: "CI/CD, infrastructure as code and the team practices behind faster, safer delivery." },
     ] },
 ];
 
 const PILLARS = [
-  ["Courses and learning tracks", "Self-paced video and text courses in five tracks, with quizzes, practice on real work, certificates and badges.", "#tracks"],
+  ["Courses and learning tracks", "Free and paid video and text courses across our learning tracks, with quizzes, practice on real work, certificates and badges.", "#tracks"],
   ["Mentorship", "Guidance from practitioners for people starting or growing a career in technology, one to one and in small groups.", "#mentorship"],
   ["Live trainings and events", "Workshops, webinars and conferences, online and in person, that make new technology practical.", "#events"],
   ["Community programmes", "Programmes for women in tech, children and young people, graduates and small business owners.", "#community"],
@@ -73,7 +88,7 @@ async function published(env) {
 }
 
 const liveCard = (c) => `<a class="card lcard" href="/courses/${esc(c.slug)}"><div class="row"><span class="pill ${c.price_ngn ? "paid" : "free"}">${c.price_ngn ? "Paid" : "Free"}</span><span class="pill">${esc(c.level)}</span></div><h3>${esc(c.title)}</h3><p class="muted">${esc(c.summary)}</p><div class="row sb lfoot"><span class="small muted">${c.lessons} lesson${c.lessons === 1 ? "" : "s"}</span><span class="price">${ngn(c.price_ngn)}</span></div></a>`;
-const soonCard = (p) => `<div class="card lcard soon"><div class="row"><span class="pill">In development</span><span class="pill">${esc(p.level)}</span></div><h3>${esc(p.title)}</h3><p class="muted">${esc(p.summary)}</p></div>`;
+const soonCard = (p) => `<div class="card lcard soon"><div class="row"><span class="pill ${p.price === "free" ? "free" : "paid"}">${p.price === "free" ? "Free" : "Paid"}</span><span class="pill">${esc(p.level)}</span><span class="pill">Coming soon</span></div><h3>${esc(p.title)}</h3><p class="muted">${esc(p.summary)}</p></div>`;
 
 // Every track with its courses. Published courses that are not in any track are listed under "More courses".
 function trackSections(live, { compact = false } = {}) {
@@ -117,13 +132,13 @@ export async function home(env, ctx) {
   ].filter(Boolean);
 
   const hero = `<section class="hero lhero"><div class="wrap lhero-grid"><div><span class="eyebrow" style="color:var(--red-hi)">Zionstand Academy</span><h1>Learn, grow and lead in a digital world.</h1><p>The learning and empowerment arm of Zionstand. Courses, mentorship, live events, community programmes and corporate training in digital infrastructure, managed IT, automation, AI and digital transformation, taught from real client work.</p><div class="row" style="margin-top:26px;gap:12px"><a class="btn" href="#programmes">Explore the academy</a><a class="btn ghost" href="${esc(freeHref)}">Start free</a></div></div>
-<div class="lhero-card"><span class="mono" style="color:var(--red-hi)">Happening now</span>${featured.length ? `<ul class="lnow">${[`<li><a href="#featured"><b>Free course</b> AI Literacy in 7 Days</a></li>`, workshopOn ? `<li><a href="#featured"><b>Free workshop</b> Sat 16 Jan, online</a></li>` : "", foundingOpen ? `<li><a href="#featured"><b>Founding cohort</b> AI for Everyday Work, from 1 Feb</a></li>` : ""].join("")}</ul>` : ""}<p class="small" style="color:#8c92a6;margin-top:6px">Five learning tracks, mentorship and community programmes, built on Zionstand's work with organisations on four continents.</p></div></div></section>`;
+<div class="lhero-card"><span class="mono" style="color:var(--red-hi)">Happening now</span>${featured.length ? `<ul class="lnow">${[`<li><a href="#featured"><b>Free course</b> AI Literacy in 7 Days</a></li>`, workshopOn ? `<li><a href="#featured"><b>Free workshop</b> Sat 16 Jan, online</a></li>` : "", foundingOpen ? `<li><a href="#featured"><b>Founding cohort</b> AI for Everyday Work, from 1 Feb</a></li>` : ""].join("")}</ul>` : ""}<p class="small" style="color:#8c92a6;margin-top:6px">${TRACKS.length} learning tracks, mentorship and community programmes, built on Zionstand's work with organisations on four continents.</p></div></div></section>`;
 
   const pillars = `<section class="section" id="programmes"><div class="wrap"><span class="eyebrow">What the academy does</span><h2 style="margin:10px 0 8px">More than courses</h2><p class="muted" style="max-width:62ch;margin-bottom:26px">We help people and organisations build the skills a digital economy needs, and we open doors for those who are often left out of technology.</p><div class="grid g5 lpillars">${PILLARS.map(([h, p, href], i) => `<a class="card" href="${href}"><span class="lnum">${i + 1}</span><h3>${h}</h3><p class="muted">${p}</p></a>`).join("")}</div></div></section>`;
 
   const feat = featured.length ? `<section class="section alt" id="featured"><div class="wrap"><span class="eyebrow">Open now</span><h2 style="margin:10px 0 22px">Start here</h2><div class="grid g3">${featured.join("")}</div></div></section>` : "";
 
-  const tracks = `<section class="section" id="tracks"><div class="wrap"><div class="row sb" style="align-items:end;margin-bottom:8px"><div><span class="eyebrow">Learning tracks</span><h2 style="margin-top:10px">What we teach is what we do</h2></div><a href="/courses" class="small">All courses &rarr;</a></div><p class="muted" style="max-width:64ch;margin-bottom:24px">Our tracks follow Zionstand's own practice areas, so every lesson comes from technology we build, run and support for clients.</p><div class="grid g3 ltracks">${TRACKS.map((t) => { const n = t.courses.filter((p) => p.slug && live.some((c) => c.slug === p.slug)).length; return `<a class="card" href="/courses#track-${t.id}"><h3>${esc(t.title)}</h3><p class="muted" style="flex:1">${esc(t.blurb)}</p><p class="small" style="margin-top:12px;color:var(--red)">${t.courses.length} course${t.courses.length === 1 ? "" : "s"}${n ? `, ${n} open now` : ", in development"} &rarr;</p></a>`; }).join("")}<a class="card lsuggest" href="${mail("Course suggestion (Zionstand Academy)")}"><h3>Suggest a course</h3><p class="muted" style="flex:1">Tell us what you need to learn. Demand shapes what we publish next.</p><p class="small" style="margin-top:12px;color:var(--red)">Email us &rarr;</p></a></div></div></section>`;
+  const tracks = `<section class="section" id="tracks"><div class="wrap"><div class="row sb" style="align-items:end;margin-bottom:8px"><div><span class="eyebrow">Learning tracks</span><h2 style="margin-top:10px">What we teach is what we do</h2></div><a href="/courses" class="small">All courses &rarr;</a></div><p class="muted" style="max-width:64ch;margin-bottom:24px">Our tracks follow Zionstand's own practice areas, so every lesson comes from technology we build, run and support for clients.</p><div class="grid g3 ltracks">${TRACKS.map((t) => { const n = t.courses.filter((p) => p.slug && live.some((c) => c.slug === p.slug)).length; return `<a class="card" href="/courses#track-${t.id}"><h3>${esc(t.title)}</h3><p class="muted" style="flex:1">${esc(t.blurb)}</p><p class="small" style="margin-top:12px;color:var(--red)">${t.courses.length} course${t.courses.length === 1 ? "" : "s"}${n ? `, ${n} open now` : ", coming soon"} &middot; ${t.courses.some((p) => p.price === "free") ? "free and paid" : "paid"} &rarr;</p></a>`; }).join("")}<a class="card lsuggest" href="${mail("Course suggestion (Zionstand Academy)")}"><h3>Suggest a course</h3><p class="muted" style="flex:1">Tell us what you need to learn. Demand shapes what we publish next.</p><p class="small" style="margin-top:12px;color:var(--red)">Email us &rarr;</p></a></div></div></section>`;
 
   const how = `<section class="section alt" id="how"><div class="wrap"><span class="eyebrow">How courses work</span><h2 style="margin:10px 0 26px">Learn it, try it, prove it</h2><div class="grid g4 lsteps">${[["1", "Create a free account", "Name, email and a password. That is all."], ["2", "Learn in short lessons", "Watch or read on your phone, at your own pace."], ["3", "Practise on real work", "Each module ends with a quick quiz and a task from your own job."], ["4", "Earn your certificate", "Finish the course and share a certificate anyone can verify."]].map(([n, h, p]) => `<div class="card"><span class="lnum">${n}</span><h3>${h}</h3><p class="muted">${p}</p></div>`).join("")}</div></div></section>`;
 
@@ -149,8 +164,8 @@ export async function home(env, ctx) {
 
 export async function courses(env, ctx) {
   const live = await published(env);
-  const body = `<section class="hero"><div class="wrap"><span class="eyebrow" style="color:var(--red-hi)">Courses</span><h1>Courses by track</h1><p>Five tracks that follow Zionstand's own practice: AI and automation, digital infrastructure and cloud, managed IT, digital skills and operations, and digital transformation.</p></div></section><section class="section"><div class="wrap">${trackSections(live)}</div></section>`;
-  return render({ ...ctx, title: "Courses | Zionstand Academy", desc: "Free and paid courses in AI and automation, digital infrastructure, managed IT, digital skills and digital transformation from Zionstand Academy.", body });
+  const body = `<section class="hero"><div class="wrap"><span class="eyebrow" style="color:var(--red-hi)">Courses</span><h1>Courses by track</h1><p>Free and paid courses in ${TRACKS.length} tracks that follow Zionstand's own practice, from AI and automation to infrastructure, managed IT, security, data and digital transformation.</p><p class="small" style="margin-top:10px"><span class="pill free">Free</span> open to everyone with an account &nbsp; <span class="pill paid">Paid</span> one-off payment, lifetime access</p></div></section><section class="section"><div class="wrap">${trackSections(live)}</div></section>`;
+  return render({ ...ctx, title: "Courses | Zionstand Academy", desc: "Free and paid courses in AI and automation, digital infrastructure, managed IT, cybersecurity, data, websites and digital transformation from Zionstand Academy.", body });
 }
 
 export async function sitemap(env, origin) {
