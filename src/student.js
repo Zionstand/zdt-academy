@@ -6,6 +6,7 @@ import { render, csrf, videoEmbed, ngn, nonce } from "./ui.js";
 import { payCta, payFormHosts } from "./pay.js";
 import { certificateFor } from "./learning.js";
 import { sendTemplate, siteUrl, later, mailMode } from "./mail.js";
+import { checkBadges, badgeNote, dashboardShelf } from "./badges.js";
 
 const isStaff = (s) => !!s && (s.user.role === "admin" || s.user.role === "instructor");
 const safeNext = (n) => (typeof n === "string" && /^\/[^/\\]/.test(n) ? n : "/dashboard");
@@ -113,11 +114,14 @@ export async function toggleComplete(env, ctx, slug, lessonId) {
   if (done) await env.DB.prepare("DELETE FROM progress WHERE user_id = ? AND lesson_id = ?").bind(ctx.session.user.id, l.id).run();
   else await env.DB.prepare("INSERT OR IGNORE INTO progress (user_id, lesson_id) VALUES (?, ?)").bind(ctx.session.user.id, l.id).run();
   if (!done) {
+    const note = badgeNote(await checkBadges(env, ctx.session.user));
+    const q = note ? `?ok=${encodeURIComponent(note)}` : "";
     const { results } = await env.DB.prepare("SELECT l2.id FROM lessons l2 WHERE l2.course_id = ? ORDER BY (SELECT position FROM modules m WHERE m.id = l2.module_id), l2.position, l2.id").bind(l.course_id).all();
     const idx = results.findIndex((r) => r.id === l.id);
     const lastInModule = await env.DB.prepare("SELECT id FROM lessons WHERE module_id = ? ORDER BY position DESC, id DESC LIMIT 1").bind(l.module_id).first();
-    if (lastInModule && lastInModule.id === l.id && (await env.DB.prepare("SELECT 1 FROM modules m WHERE m.id = ? AND (m.assignment_md != '' OR EXISTS (SELECT 1 FROM quiz_questions q WHERE q.module_id = m.id))").bind(l.module_id).first())) return redirect(`/learn/${slug}/m/${l.module_id}`);
-    if (results[idx + 1]) return redirect(`/learn/${slug}/${results[idx + 1].id}`);
+    if (lastInModule && lastInModule.id === l.id && (await env.DB.prepare("SELECT 1 FROM modules m WHERE m.id = ? AND (m.assignment_md != '' OR EXISTS (SELECT 1 FROM quiz_questions q WHERE q.module_id = m.id))").bind(l.module_id).first())) return redirect(`/learn/${slug}/m/${l.module_id}${q}`);
+    if (results[idx + 1]) return redirect(`/learn/${slug}/${results[idx + 1].id}${q}`);
+    if (q) return redirect(`/learn/${slug}/${l.id}${q}`);
   }
   return redirect(`/learn/${slug}/${l.id}`);
 }
@@ -134,7 +138,7 @@ export async function dashboard(env, ctx) {
   const list = results.length
     ? `<div class="grid g3">${results.map((c) => { const pct = c.total ? Math.round((c.done / c.total) * 100) : 0; return `<a class="card" href="/courses/${esc(c.slug)}">${courseCover(c)}<h3>${esc(c.title)}</h3><div class="bar" style="margin:14px 0 6px"><i style="width:${pct}%"></i></div><span class="small muted">${c.done} of ${c.total} lessons &middot; ${pct}%${c.cert ? " &middot; certificate earned" : ""}</span></a>`; }).join("")}</div>`
     : `<div class="card" style="text-align:center;padding:40px"><h3>You have not started a course yet</h3><p class="muted" style="margin:8px 0 18px">Pick a course and start learning.</p><a class="btn" href="/">Browse courses</a></div>`;
-  return render({ ...ctx, title: "My learning | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap"><h1 style="font-size:2rem;margin-bottom:6px">My learning</h1><p class="muted" style="margin-bottom:24px">Welcome${ctx.session.user.name ? ", " + esc(ctx.session.user.name) : ""}. <a href="/orders">My payments</a></p>${list}</div></section>` });
+  return render({ ...ctx, title: "My learning | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap"><h1 style="font-size:2rem;margin-bottom:6px">My learning</h1><p class="muted" style="margin-bottom:24px">Welcome${ctx.session.user.name ? ", " + esc(ctx.session.user.name) : ""}. <a href="/orders">My payments</a></p>${await dashboardShelf(env, ctx.session.user.id)}${list}</div></section>` });
 }
 
 // ---------- auth ----------
