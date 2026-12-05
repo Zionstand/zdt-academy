@@ -9,10 +9,11 @@ import { handleAdmin } from "./admin.js";
 import * as L from "./learning.js";
 import * as M from "./mail.js";
 import * as B from "./badges.js";
+import * as LP from "./landing.js";
 import { render } from "./ui.js";
 import { esc } from "../../../shared/html.js";
 
-const ROBOTS = "User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /dashboard\nDisallow: /account\nDisallow: /learn/\nDisallow: /orders\nDisallow: /payment/\n";
+const ROBOTS = "User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /dashboard\nDisallow: /account\nDisallow: /learn/\nDisallow: /orders\nDisallow: /payment/\nSitemap: https://academy.zionstand.com/sitemap.xml\n";
 const forbidden = () => new Response("Forbidden", { status: 403, headers: { "content-type": "text/plain" } });
 
 export default {
@@ -29,7 +30,9 @@ export default {
       const needLogin = () => redirect(`/login?next=${encodeURIComponent(path + url.search)}`);
 
       if (method === "GET" || method === "HEAD") {
-        if (path === "/") return S.catalog(env, ctx);
+        if (path === "/") return LP.home(env, ctx);
+        if (path === "/courses") return LP.courses(env, ctx);
+        if (path === "/sitemap.xml") return LP.sitemap(env, url.origin);
         let m;
         if ((m = path.match(/^\/courses\/([a-z0-9-]+)$/))) return S.coursePage(env, ctx, m[1]);
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)$/))) return S.lessonPage(env, ctx, m[1], Number(m[2]));
