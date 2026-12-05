@@ -4,6 +4,7 @@ import { renderMarkdown } from "../../../shared/markdown.js";
 import { render, csrf } from "./ui.js";
 import { notFound, audit, enrolled, curriculum } from "./student.js";
 import { sendTemplate, siteUrl } from "./mail.js";
+import { checkBadges, badgeNote } from "./badges.js";
 
 const int = (v, d = 0) => { const n = parseInt(String(v), 10); return Number.isFinite(n) ? n : d; };
 const back = (path, ok, err) => redirect(`${path}${path.includes("?") ? "&" : "?"}${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
@@ -82,6 +83,7 @@ export async function certificateFor(env, user, course) {
   if (ins.meta?.changes && cert) {
     await audit(env, user.id, "certificate_issued", course.title);
     await sendTemplate(env, "certificate", user, { course: course.title, code: cert.code, link: `${siteUrl(env)}/certificates/${cert.code}` }, { dedupe: `certificate:${cert.code}` });
+    await checkBadges(env, user);
   }
   return cert;
 }
@@ -147,7 +149,8 @@ export async function quizPost(env, ctx, slug, moduleId, f) {
   let score = 0;
   for (const q of qs) { const a = int(f.get(`q${q.id}`), -1); answers[q.id] = a; if (a === q.correct) score++; }
   await env.DB.prepare("INSERT INTO quiz_attempts (user_id, module_id, score, total, answers_json) VALUES (?, ?, ?, ?, ?)").bind(ctx.session.user.id, x.m.id, score, qs.length, JSON.stringify(answers)).run();
-  return redirect(`/learn/${slug}/m/${x.m.id}?r=1`);
+  const note = badgeNote(await checkBadges(env, ctx.session.user));
+  return redirect(`/learn/${slug}/m/${x.m.id}?r=1${note ? `&ok=${encodeURIComponent(note)}` : ""}`);
 }
 
 export async function assignmentPost(env, ctx, slug, moduleId, f) {
@@ -158,7 +161,8 @@ export async function assignmentPost(env, ctx, slug, moduleId, f) {
   if (!body && !link) return back(here, "", "Write an answer or add a link to your work.");
   if (link && !/^https:\/\/\S+$/.test(link)) return back(here, "", "The link must start with https://");
   await env.DB.prepare("INSERT INTO submissions (user_id, module_id, body_md, link) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, module_id) DO UPDATE SET body_md = excluded.body_md, link = excluded.link, status = CASE WHEN submissions.status = 'passed' THEN 'passed' ELSE 'submitted' END, updated_at = datetime('now')").bind(ctx.session.user.id, x.m.id, body, link).run();
-  return back(here, "Assignment submitted.");
+  const note = badgeNote(await checkBadges(env, ctx.session.user));
+  return back(here, `Assignment submitted.${note ? " " + note : ""}`);
 }
 
 // ---------- certificates (public, so employers can verify) ----------
@@ -262,6 +266,7 @@ export async function reviewSave(env, ctx, f) {
   if (s) {
     const p = sendTemplate(env, "assignment_feedback", { id: s.id, email: s.email, name: s.name }, { course: s.course_title, module: s.module_title, result: status === "passed" ? "Passed" : "Needs a little more work", feedback: feedback ? `Feedback from your instructor:\n\n${feedback}` : "", link: `${siteUrl(env)}/learn/${s.slug}/m/${s.module_id}` });
     if (ctx.wait) ctx.wait(p); else await p;
+    if (status === "passed") await checkBadges(env, { id: s.id, email: s.email, name: s.name });
   }
   return back(`/admin/reviews?status=${show}`, status === "passed" ? "Marked as passed." : "Sent back with your feedback.");
 }

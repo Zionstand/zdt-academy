@@ -72,6 +72,13 @@ export const TEMPLATES = {
     body: "Hi {{first_name}},\n\nSomeone asked to reset the password for this account. The link works once and expires in 2 hours.\n\nIf it was not you, ignore this email. Your password stays the same.",
     vars: ["first_name", "name", "link"],
   },
+  badge: {
+    label: "Badge earned", when: "When a learner earns a badge, or staff give one.", kind: "reminder",
+    subject: "New badge: {{badge}}",
+    cta: "See your badges",
+    body: "Hi {{first_name}},\n\nNew on your Zionstand Academy badge shelf: **{{badge}}**.\n\n{{description}}\n\nKeep going. There are more to collect.",
+    vars: ["first_name", "name", "badge", "description", "link"],
+  },
   announcement: {
     label: "Message to learners", when: "Sent by an admin from the Emails page. The subject and text are written each time.", kind: "reminder",
     subject: "{{subject}}", cta: "", body: "{{message}}", vars: ["first_name", "name", "course"], fixed: true,

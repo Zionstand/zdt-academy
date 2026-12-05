@@ -8,6 +8,7 @@ import * as P from "./pay.js";
 import { handleAdmin } from "./admin.js";
 import * as L from "./learning.js";
 import * as M from "./mail.js";
+import * as B from "./badges.js";
 import { render } from "./ui.js";
 import { esc } from "../../../shared/html.js";
 
@@ -34,6 +35,7 @@ export default {
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)$/))) return S.lessonPage(env, ctx, m[1], Number(m[2]));
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/m\/(\d+)$/))) return L.checkpointPage(env, ctx, m[1], Number(m[2]), url);
         if ((m = path.match(/^\/certificates\/(ZA-[A-Z0-9]{10})$/))) return L.certificatePage(env, ctx, m[1], url);
+        if ((m = path.match(/^\/learners\/([a-z0-9]{6,12})$/))) return B.publicProfile(env, ctx, m[1]);
         if (path === "/login") return session ? redirect("/dashboard") : S.loginPage(ctx, { next: url.searchParams.get("next") || "" });
         if (path === "/signup") return session ? redirect("/dashboard") : S.signupPage(ctx, { next: url.searchParams.get("next") || "" });
         if (path === "/setup") return S.setupGet(env, ctx, url, false);
@@ -42,8 +44,9 @@ export default {
         if (path === "/email/off") return emailOff(env, ctx, url, false);
         if (path === "/payment/callback") return P.callback(env, ctx, url);
         if (path === "/orders" && session) return P.myOrders(env, ctx);
-        if (!session) return path === "/dashboard" || path === "/orders" || path === "/account" || path.startsWith("/admin") ? needLogin() : S.notFound(ctx);
+        if (!session) return path === "/badges" || path === "/dashboard" || path === "/orders" || path === "/account" || path.startsWith("/admin") ? needLogin() : S.notFound(ctx);
         if (path === "/dashboard") return S.dashboard(env, ctx);
+        if (path === "/badges") return B.badgesPage(env, ctx);
         if (path === "/account") return S.accountPage(env, ctx, flash);
         if (path === "/admin" || path.startsWith("/admin/")) return handleAdmin(request, env, ctx, url, path, null);
         return S.notFound(ctx);
@@ -70,6 +73,7 @@ export default {
         if (path === "/logout") { await A.destroySession(env.DB, request); return redirect("/", 303, { "set-cookie": A.clearCookie() }); }
         if (path === "/account") return S.accountPost(env, ctx, f, request);
         if (path === "/account/emails") return S.emailPrefsPost(env, ctx, f);
+        if (path === "/badges/profile") return B.profilePost(env, ctx, f);
         let m;
         if ((m = path.match(/^\/courses\/([a-z0-9-]+)\/enroll$/))) return S.enroll(env, ctx, m[1]);
         if ((m = path.match(/^\/courses\/([a-z0-9-]+)\/checkout$/))) return P.checkout(request, env, ctx, m[1]);
