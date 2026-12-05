@@ -7,6 +7,7 @@ import { payCta, payFormHosts } from "./pay.js";
 import { certificateFor } from "./learning.js";
 import { sendTemplate, siteUrl, later, mailMode } from "./mail.js";
 import { checkBadges, badgeNote, dashboardShelf } from "./badges.js";
+import { activityCard } from "./activities.js";
 
 const isStaff = (s) => !!s && (s.user.role === "admin" || s.user.role === "instructor");
 const safeNext = (n) => (typeof n === "string" && /^\/[^/\\]/.test(n) ? n : "/dashboard");
@@ -93,7 +94,7 @@ export async function lessonPage(env, ctx, slug, lessonId) {
   const complete = has && ctx.session
     ? `<form method="post" action="/learn/${esc(slug)}/${lesson.id}/complete" style="display:inline">${csrf(ctx.session)}<button class="btn ${isDone ? "sec" : ""}" type="submit">${isDone ? "Completed. Undo" : "Mark complete"}</button></form>`
     : `<a class="btn" href="/courses/${esc(slug)}">Enrol to track progress</a>`;
-  const body = `<section class="section"><div class="wrap"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><div class="lesson-layout" style="margin-top:14px"><nav class="syll" aria-label="Course lessons">${side}</nav><article><h1 style="font-size:clamp(1.6rem,3.4vw,2.4rem);margin-bottom:18px">${esc(lesson.title)}</h1>${videoEmbed(lesson.video_url)}<div class="prose">${renderMarkdown(lesson.body_md)}</div><div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #e6e0d6"><div>${prev && (has || prev.free_preview) ? `<a class="btn sec sm" href="/learn/${esc(slug)}/${prev.id}">&larr; Previous</a>` : ""}</div><div class="row">${complete}${toCheckpoint ? `<a class="btn sm" href="/learn/${esc(slug)}/m/${mod.id}">Module checkpoint &rarr;</a>` : next && (has || next.free_preview) ? `<a class="btn sm" href="/learn/${esc(slug)}/${next.id}">Next &rarr;</a>` : ""}</div></div></article></div></div></section>`;
+  const body = `<section class="section"><div class="wrap"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><div class="lesson-layout" style="margin-top:14px"><nav class="syll" aria-label="Course lessons"><details open class="syll-d"><summary>Course lessons</summary>${side}</details></nav><article><h1 style="font-size:clamp(1.6rem,3.4vw,2.4rem);margin-bottom:18px">${esc(lesson.title)}</h1>${videoEmbed(lesson.video_url)}${mod && mod.lessons[0]?.id === lesson.id ? activityCard(slug, curr.indexOf(mod) + 1) : ""}<div class="prose">${renderMarkdown(lesson.body_md)}</div><div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #e6e0d6"><div>${prev && (has || prev.free_preview) ? `<a class="btn sec sm" href="/learn/${esc(slug)}/${prev.id}">&larr; Previous</a>` : ""}</div><div class="row">${complete}${toCheckpoint ? `<a class="btn sm" href="/learn/${esc(slug)}/m/${mod.id}">Module checkpoint &rarr;</a>` : next && (has || next.free_preview) ? `<a class="btn sm" href="/learn/${esc(slug)}/${next.id}">Next &rarr;</a>` : ""}</div></div></article></div></div></section>`;
   return render({ ...ctx, title: `${lesson.title} | ${c.title}`, body, desc: c.summary });
 }
 
@@ -249,7 +250,7 @@ export function forgotPage(env, ctx, { msg = "", sent = false, status = 200 } = 
   const inner = sent
     ? `<h1 style="font-size:1.6rem">Check your email</h1><p class="muted" style="margin-top:8px">If that email has an account, we have sent a link to set a new password. It works once and expires in 2 hours. Check your spam folder too.</p><p style="margin-top:16px"><a href="/login">Back to log in</a></p>`
     : off
-      ? `<h1 style="font-size:1.6rem">Forgot your password?</h1><p class="muted" style="margin-top:8px">Contact the Zionstand Academy team and we will send you a reset link.</p>`
+      ? `<h1 style="font-size:1.6rem">Forgot your password?</h1><p class="muted" style="margin-top:8px">Email <a href="mailto:info@zionstand.com">info@zionstand.com</a> from the address on your account and we will send you a reset link.</p>`
       : `<h1 style="font-size:1.6rem">Forgot your password?</h1><p class="muted small" style="margin-top:6px">Enter your email and we will send you a link to set a new one.</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/forgot"><label for="e">Email</label><input id="e" type="email" name="email" autocomplete="username" required><p style="margin-top:20px"><button class="btn" type="submit">Send reset link</button></p></form><p class="small muted" style="margin-top:16px"><a href="/login">Back to log in</a></p>`;
   return render({ ...ctx, status, title: "Reset your password | Zionstand Academy", robots: "noindex", body: box(inner) });
 }
@@ -258,6 +259,7 @@ export async function forgotPost(request, env, ctx) {
   if (!A.originOk(request)) return new Response("Forbidden", { status: 403 });
   const f = await request.formData();
   const email = String(f.get("email") || "").trim().toLowerCase();
+  if (mailMode(env) === "off") return forgotPage(env, ctx);
   if (!A.emailOk(email)) return forgotPage(env, ctx, { msg: "Enter a valid email address.", status: 400 });
   const ipKey = "fp:" + A.clientIp(request), mailKey = "fpe:" + email;
   if ((await A.rateLimited(env.DB, ipKey, 5, 3600)) || (await A.rateLimited(env.DB, mailKey, 3, 3600))) return forgotPage(env, ctx, { msg: "Too many requests. Try again in an hour.", status: 429 });

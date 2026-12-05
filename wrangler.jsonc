@@ -10,7 +10,9 @@
   "vars": {
     "SITE_URL": "https://academy.zionstand.com",
     "MAIL_FROM": "academy@zionstand.com",
-    "MAIL_FROM_NAME": "Zionstand Academy"
+    "MAIL_FROM_NAME": "Zionstand Academy",
+    // Replies to academy emails go to a real, monitored inbox.
+    "MAIL_REPLY_TO": "info@zionstand.com"
   },
   // Email: uncomment once zionstand.com is onboarded in Cloudflare Email Service (see EMAIL.md).
   // Without it (and without a RESEND_API_KEY secret) the academy logs emails as skipped and sends nothing.

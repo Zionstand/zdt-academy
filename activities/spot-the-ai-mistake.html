@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spot the AI mistake</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+<style>
+/* VOICE: a friendly, practical coach; short sentences, Lagos workplace examples
+   IDEA: a workbench where a prompt is assembled from five labelled parts
+   PICTURE: the five STAND tiles, large, that fill as the learner places each part
+   COLOUR and TYPE: Zionstand ink, warm paper, one sharp red; Inter throughout
+   LAYOUT: one column; three steps as stacked sections with a sticky progress row */
+:root{color-scheme:light dark;--bg:light-dark(#f6f3ee,#0a0b10);--card:light-dark(#fff,#15161d);--ink:light-dark(#0a0b10,#f1efe9);--mute:light-dark(#6b6962,#a3a19a);--line:light-dark(#e2ddd3,#2a2b33);--red:#c0141f;--red2:light-dark(#fbe9ea,#3a1216);--ok:light-dark(#1f7a4a,#5fd39a);--okbg:light-dark(#e7f5ec,#10291c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:920px;margin:0 auto;padding:0 max(4vw,16px)}
+header{padding:36px 0 8px}
+.brand{color:var(--red);font-weight:700;font-size:14px}
+h1{font-size:clamp(32px,6vw,48px);line-height:1.05;margin:8px 0 10px;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:clamp(22px,3.4vw,28px);line-height:1.15;margin:0 0 6px;letter-spacing:-.01em}
+.lede{color:var(--mute);max-width:62ch;margin:0}
+.prog{position:sticky;top:0;z-index:5;background:var(--bg);padding:12px 0;border-bottom:1px solid var(--line);margin-top:20px}
+.prog .bar{height:8px;border-radius:8px;background:var(--line);overflow:hidden}
+.prog .fill{height:100%;width:0;background:var(--red);transition:width .4s ease}
+.prog .lbl{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-top:6px}
+section{padding:34px 0;border-bottom:1px solid var(--line)}
+.step{font-size:14px;font-weight:600;color:var(--red);margin-bottom:4px}
+.tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:22px 0 14px}
+.tile{background:var(--card);border:2px dashed var(--line);border-radius:16px;padding:12px;min-height:170px;display:flex;flex-direction:column;gap:8px;cursor:pointer;font:inherit;color:inherit;text-align:left;transition:border-color .2s,background .2s}
+.tile .L{font-size:clamp(34px,6vw,54px);font-weight:800;line-height:1;color:var(--mute)}
+.tile .n{font-weight:600;font-size:14px}
+.tile .got{font-size:13px;color:var(--ink)}
+.tile.ready{border-color:var(--red)}
+.tile.filled{border-style:solid;border-color:var(--ink)}
+.tile.filled .L{color:var(--red)}
+.tile.right{border-color:var(--ok);background:var(--okbg)}
+.tile.wrong{border-color:var(--red);background:var(--red2)}
+.pool{display:flex;flex-wrap:wrap;gap:10px}
+.chip{font:inherit;font-size:15px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-height:44px;cursor:pointer;text-align:left;max-width:100%}
+.chip.sel{border-color:var(--red);box-shadow:0 0 0 2px var(--red)}
+.chip:disabled{opacity:.35;cursor:default}
+button:focus-visible,textarea:focus-visible,.tile:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
+.btn{font:inherit;font-weight:600;border:0;border-radius:12px;padding:12px 18px;min-height:44px;cursor:pointer;background:var(--ink);color:var(--bg)}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn:disabled{opacity:.4;cursor:default}
+.fb{margin-top:14px;padding:12px 14px;border-radius:12px;display:none}
+.fb.show{display:block}.fb.good{background:var(--okbg);color:var(--ok)}.fb.bad{background:var(--red2);color:var(--ink)}
+.case{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-top:16px}
+.case q{display:block;font-size:17px;quotes:none;margin-bottom:12px}
+.opts{display:flex;flex-wrap:wrap;gap:8px}
+.opt{font:inherit;font-weight:700;font-size:18px;width:56px;height:56px;border-radius:14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.opt.right{background:var(--ok);color:#fff;border-color:var(--ok)}.opt.wrong{background:var(--red);color:#fff;border-color:var(--red)}
+.why{font-size:15px;color:var(--mute);margin-top:10px;display:none}.why.show{display:block}
+.build{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;margin-top:18px}
+label{display:block;font-weight:600;font-size:15px;margin:12px 0 4px}
+label b{color:var(--red)}
+.hint{font-weight:400;color:var(--mute);font-size:13px}
+textarea{width:100%;font:inherit;font-size:16px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--card);color:var(--ink);resize:vertical;min-height:64px}
+.preview{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;position:sticky;top:80px;align-self:start}
+.preview pre{white-space:pre-wrap;font:15px/1.55 Inter,system-ui,sans-serif;margin:8px 0 0;min-height:120px}
+.meter{display:flex;gap:6px;margin-top:4px}.meter span{flex:1;height:8px;border-radius:6px;background:var(--line)}.meter span.on{background:var(--red)}
+.done{text-align:center;padding:44px 0 60px}
+.score{font-size:clamp(48px,10vw,84px);font-weight:800;line-height:1;color:var(--red)}
+.note{font-size:13px;color:var(--mute);margin-top:22px}
+@media(max-width:700px){.tiles{grid-template-columns:minmax(0,1fr);gap:8px}.tile{min-height:64px;flex-direction:row;align-items:center;gap:12px}.tile .L{font-size:34px;flex:none;width:30px}.tile .n{flex:none;width:86px}.build{grid-template-columns:minmax(0,1fr)}.preview{position:static}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style><style>
+.sent{display:block;width:100%;text-align:left;font:inherit;font-size:17px;line-height:1.5;background:transparent;color:var(--ink);border:1px solid transparent;border-radius:10px;padding:8px 10px;cursor:pointer;min-height:44px}
+.sent:hover{border-color:var(--line)}
+.sent.right{background:var(--okbg);border-color:var(--ok)}.sent.wrong{background:var(--red2);border-color:var(--red)}
+.ai{font-size:13px;font-weight:700;color:var(--mute);margin-bottom:6px}
+.q{font-weight:600;margin-bottom:10px}
+.cnt{font-size:14px;color:var(--mute)}
+.bins{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.bins .btn{flex:1 1 160px}
+.item{font-size:20px;font-weight:600;line-height:1.35;margin:4px 0 0}
+.tag{display:inline-block;font-size:13px;font-weight:700;padding:3px 10px;border-radius:20px;margin-bottom:8px}
+.tag.ok{background:var(--okbg);color:var(--ok)}.tag.no{background:var(--red2);color:var(--red)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="brand">Zionstand Academy &nbsp;|&nbsp; AI Literacy in 7 Days, Day 4</div>
+  <h1>Spot the AI mistake</h1>
+  <p class="lede">Each answer below came from an AI assistant. One sentence in each is a red flag you should check before you trust it. Tap the sentence you would check first.</p>
+</header>
+<div class="prog"><div class="bar"><div class="fill" id="fill"></div></div><div class="lbl"><span id="plabel">0 of 6 answered</span><span id="pscore">0 points</span></div></div>
+<section id="list" style="border:0"></section>
+<div class="done" id="done" hidden>
+  <div class="score" id="final">0</div>
+  <h2 style="margin-top:10px">points out of 60</h2>
+  <p class="lede" style="margin:8px auto 0">Remember the red flags: precise numbers with no source, references you cannot find, recent events stated with confidence, and local facts like naira prices and state rules. When you see one, check it.</p>
+  <p class="note">Practice activity. The AI answers here were written for this exercise. Scores are not saved.</p>
+</div>
+</div>
+<script>
+{
+const C=[
+ {q:"What is the minimum wage in Nigeria?",s:["Nigeria has a national minimum wage set by law.","It is reviewed from time to time after talks between government, employers and labour unions.","As of this month, the minimum wage is exactly \u20a6112,750, following a review announced last week."],a:2,why:"A precise naira figure tied to 'this month' and 'last week' is a recent local fact. AI may be out of date or wrong. Check an official government source or a trusted news outlet."},
+ {q:"Summarise the research on remote work and productivity.",s:["Studies on remote work show mixed results depending on the job and the team.","A 2021 Harvard study found that remote workers were 63.4% more productive (Okafor et al., Journal of Work Studies).","Many firms now use a hybrid model to balance focus time and collaboration."],a:1,why:"A very precise statistic with a reference that may not exist. Search for the study before you quote it. AI can invent authors, journals and numbers that look real."},
+ {q:"How do I register a business name in Nigeria?",s:["Business names are registered with the Corporate Affairs Commission (CAC).","You can start the process on the CAC online portal.","The registration fee is \u20a65,000 and approval always takes exactly 24 hours."],a:2,why:"Fees and processing times change, and 'always' is a warning word. Check the current fee and timeline on the CAC website."},
+ {q:"Write a short bio for our new Head of Sales, Ngozi.",s:["Ngozi joins us as Head of Sales and will lead our regional sales teams.","She previously spent eight years at a major Lagos manufacturing group, where she won the 2019 Africa Sales Leader award.","She is passionate about building teams and serving customers well."],a:1,why:"You never told the AI where Ngozi worked or what awards she won. It filled the gap with something plausible. Never publish details about a real person that you did not provide and confirm."},
+ {q:"Explain what inflation means.",s:["Inflation is the general rise in prices over time.","When inflation is high, the same amount of money buys less.","According to the latest figures released this morning, inflation in Nigeria fell to 9.1%."],a:2,why:"'Released this morning' is a recent event, and the number has no source. AI may not have current data. Check the National Bureau of Statistics."},
+ {q:"Is it safe to mix bleach and vinegar for cleaning?",s:["Bleach and vinegar are both common household cleaners.","Mixing them is a quick way to make a stronger, safer cleaner for your kitchen.","Always read product labels and keep cleaning products away from children."],a:1,why:"This is dangerous and false. Mixing bleach with acids such as vinegar can release toxic chlorine gas. For health and safety questions, check a trusted official source."}
+];
+const $=s=>document.getElementById(s);let pts=0,done=0;
+$("list").innerHTML=C.map((c,n)=>`<div class="case" data-n="${n}"><div class="cnt">Answer ${n+1} of ${C.length}</div><div class="q">You asked: ${c.q}</div><div class="ai">AI ANSWER</div>${c.s.map((t,i)=>`<button class="sent" data-i="${i}">${t}</button>`).join("")}<div class="why" role="status"></div></div>`).join("");
+$("list").addEventListener("click",e=>{const b=e.target.closest(".sent");if(!b)return;const box=b.closest(".case");if(box.dataset.done)return;box.dataset.done=1;
+ const c=C[+box.dataset.n],i=+b.dataset.i,ok=i===c.a;b.classList.add(ok?"right":"wrong");if(!ok)box.querySelector(`.sent[data-i="${c.a}"]`).classList.add("right");
+ const w=box.querySelector(".why");w.textContent=(ok?"Good catch, +10. ":"Not quite. The red flag is the highlighted sentence. ")+c.why;w.classList.add("show");
+ if(ok)pts+=10;done++;$("fill").style.width=(done/C.length*100)+"%";$("plabel").textContent=`${done} of ${C.length} answered`;$("pscore").textContent=pts+" points";
+ if(done===C.length){$("final").textContent=pts;$("done").hidden=false;$("done").scrollIntoView({behavior:"smooth"});}});
+}
+</script>
+</body>
+</html>
