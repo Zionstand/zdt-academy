@@ -6,6 +6,9 @@
   "workers_dev": true,
   "d1_databases": [{ "binding": "DB", "database_name": "zionstand-academy", "database_id": "adb2149b-7957-476f-9b74-1376d3f1f05e", "migrations_dir": "migrations" }],
   // Daily lesson reminders at 07:00 UTC (08:00 in Lagos).
+  // Uploaded lesson images, downloads, course resources and covers (see FILES.md).
+  // The bucket must exist before this deploys: Cloudflare dashboard > R2 > Create bucket > zionstand-academy-files.
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "zionstand-academy-files" }],
   "triggers": { "crons": ["0 7 * * *"] },
   "vars": {
     "SITE_URL": "https://academy.zionstand.com",
