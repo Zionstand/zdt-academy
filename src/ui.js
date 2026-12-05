@@ -48,6 +48,7 @@ table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e6e0
 @media(max-width:860px){.g3{grid-template-columns:1fr 1fr}.split,.lesson-layout,.g2{grid-template-columns:1fr}.syll{position:static;max-height:none}}
 @media(max-width:560px){.g3{grid-template-columns:1fr}.top .wrap{height:auto;padding:10px 0;flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{.top,.foot,.noprint{display:none!important}body{background:#fff}.section{padding:0}}
 `;
 
 const MARK = `<svg width="22" height="26" viewBox="0 0 40 48" aria-hidden="true"><path d="M2 2h36l-5 11H7z" fill="#c0141f"/><path d="M8 17h24l-4 10H12z" fill="#8f0f18"/><path d="M13 31h14l-7 15z" fill="#6d0b12"/></svg>`;

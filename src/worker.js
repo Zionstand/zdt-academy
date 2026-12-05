@@ -6,6 +6,7 @@ import { nonce } from "./ui.js";
 import * as S from "./student.js";
 import * as P from "./pay.js";
 import { handleAdmin } from "./admin.js";
+import * as L from "./learning.js";
 
 const ROBOTS = "User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /dashboard\nDisallow: /account\nDisallow: /learn/\nDisallow: /orders\nDisallow: /payment/\n";
 const forbidden = () => new Response("Forbidden", { status: 403, headers: { "content-type": "text/plain" } });
@@ -28,6 +29,8 @@ export default {
         let m;
         if ((m = path.match(/^\/courses\/([a-z0-9-]+)$/))) return S.coursePage(env, ctx, m[1]);
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)$/))) return S.lessonPage(env, ctx, m[1], Number(m[2]));
+        if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/m\/(\d+)$/))) return L.checkpointPage(env, ctx, m[1], Number(m[2]), url);
+        if ((m = path.match(/^\/certificates\/(ZA-[A-Z0-9]{10})$/))) return L.certificatePage(env, ctx, m[1], url);
         if (path === "/login") return session ? redirect("/dashboard") : S.loginPage(ctx, { next: url.searchParams.get("next") || "" });
         if (path === "/signup") return session ? redirect("/dashboard") : S.signupPage(ctx, { next: url.searchParams.get("next") || "" });
         if (path === "/setup") return S.setupGet(env, ctx, url, false);
@@ -63,6 +66,8 @@ export default {
         if ((m = path.match(/^\/courses\/([a-z0-9-]+)\/enroll$/))) return S.enroll(env, ctx, m[1]);
         if ((m = path.match(/^\/courses\/([a-z0-9-]+)\/checkout$/))) return P.checkout(request, env, ctx, m[1]);
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)\/complete$/))) return S.toggleComplete(env, ctx, m[1], Number(m[2]));
+        if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/m\/(\d+)\/quiz$/))) return L.quizPost(env, ctx, m[1], Number(m[2]), f);
+        if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/m\/(\d+)\/assignment$/))) return L.assignmentPost(env, ctx, m[1], Number(m[2]), f);
         if (path.startsWith("/admin/")) return handleAdmin(request, env, ctx, url, path, f);
         return S.notFound(ctx);
       }
