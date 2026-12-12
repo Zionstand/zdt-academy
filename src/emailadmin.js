@@ -1,5 +1,5 @@
 // Admin: email setup status, template editor with preview and test send, messages to learners, send log.
-import { esc, redirect } from "../../../shared/html.js";
+import { esc, redirect } from "../shared/html.js";
 import { render, csrf } from "./ui.js";
 import { audit } from "./student.js";
 import { TEMPLATES, loadTemplate, compose, sendTemplate, mailMode, siteUrl } from "./mail.js";
@@ -21,7 +21,7 @@ export async function emailsPage(env, ctx, subnav) {
   ]);
   const st = Object.fromEntries(stats.results.map((r) => [r.status, r.n]));
   const setup = mode === "off"
-    ? `<div class="flash err" role="status">Email is not set up yet, so nothing is sent. Every email is still listed below as skipped. To switch it on, set MAIL_FROM and either the EMAIL binding (Cloudflare Email Service) or the RESEND_API_KEY secret. The steps are in apps/academy/EMAIL.md.</div>`
+    ? `<div class="flash err" role="status">Email is not set up yet, so nothing is sent. Every email is still listed below as skipped. To switch it on, set MAIL_FROM and either the EMAIL binding (Cloudflare Email Service) or the RESEND_API_KEY secret. The steps are in EMAIL.md in the zdt-academy repo.</div>`
     : `<div class="flash ok" role="status">Sending through <b>${MODE[mode]}</b> from ${esc(env.MAIL_FROM_NAME || "Zionstand Academy")} &lt;${esc(env.MAIL_FROM)}&gt;. Reminders go out daily at 8:00 Lagos time.</div>`;
   const tpl = `<table><tr><th>Email</th><th>When it is sent</th><th>Status</th></tr>${rows.map(({ k, t }) => `<tr><td><a href="/admin/emails/${k}"><b>${esc(t.label)}</b></a><div class="small muted">${esc(t.subject)}</div></td><td class="small">${esc(t.when)}${t.kind === "reminder" ? ' <span class="pill">learners can opt out</span>' : ""}</td><td><span class="pill ${t.enabled ? "free" : "paid"}">${t.enabled ? "on" : "off"}</span>${t.edited ? '<div class="small muted">edited</div>' : ""}</td></tr>`).join("")}</table>`;
   const announce = `<form method="post" action="/admin/emails/announce" class="card" data-confirm="Send this message to every learner in the chosen course now?">${csrf(ctx.session)}<label for="ac">Send to learners in</label><select id="ac" name="course_id">${courses.results.map((c) => `<option value="${c.id}">${esc(c.title)} (${c.n} learner${c.n === 1 ? "" : "s"})</option>`).join("")}<option value="0">Everyone with an account, enrolled or not</option></select><label for="as">Subject</label><input id="as" type="text" name="subject" maxlength="150" required><label for="am">Message (Markdown). Use {{first_name}} to greet each learner by name.</label><textarea id="am" name="message" maxlength="10000" required>Hi {{first_name}},\n\n</textarea><p class="small muted" style="margin-top:8px">Learners who turned off reminders do not get this. Up to 500 learners per send.</p><p style="margin-top:12px"><button class="btn" type="submit">Send message</button></p></form>`;

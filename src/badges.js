@@ -1,7 +1,7 @@
 // Badges: automatic awards from learning activity, manual awards by staff, the learner's badge shelf,
 // an opt-in public profile, and the admin pages.
-import { esc, redirect } from "../../../shared/html.js";
-import { randomToken } from "../../../shared/auth.js";
+import { esc, redirect } from "../shared/html.js";
+import { randomToken } from "../shared/auth.js";
 import { render, csrf } from "./ui.js";
 import { audit, notFound } from "./student.js";
 import { sendTemplate, siteUrl } from "./mail.js";

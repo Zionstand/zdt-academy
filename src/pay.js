@@ -2,8 +2,8 @@
 // Flow: checkout (create order, initialise transaction) -> Paystack hosted page -> callback (verify with Paystack)
 // and webhook (signed). Both end in fulfil(), which is atomic and idempotent.
 // The secret key lives only in the Worker secret PAYSTACK_SECRET_KEY. It is never logged or sent to the browser.
-import { esc, redirect } from "../../../shared/html.js";
-import * as A from "../../../shared/auth.js";
+import { esc, redirect } from "../shared/html.js";
+import * as A from "../shared/auth.js";
 import { render, csrf, ngn } from "./ui.js";
 import { sendTemplate, siteUrl } from "./mail.js";
 

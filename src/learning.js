@@ -1,6 +1,6 @@
 // Module checkpoints (quiz and assignment), course completion, certificates, and the admin progress and review pages.
-import { esc, redirect } from "../../../shared/html.js";
-import { renderMarkdown } from "../../../shared/markdown.js";
+import { esc, redirect } from "../shared/html.js";
+import { renderMarkdown } from "../shared/markdown.js";
 import { render, csrf } from "./ui.js";
 import { notFound, audit, enrolled, curriculum } from "./student.js";
 import { sendTemplate, siteUrl } from "./mail.js";

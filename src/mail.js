@@ -1,9 +1,9 @@
 // Learner emails. One send() for every email, through Cloudflare Email Service (the EMAIL binding) or Resend
 // (RESEND_API_KEY). Templates have defaults here and can be edited by admins (email_templates overrides).
 // Every send is logged in email_log; a dedupe key makes a repeat of the same event a no-op.
-import { esc } from "../../../shared/html.js";
-import { renderMarkdown } from "../../../shared/markdown.js";
-import { randomToken } from "../../../shared/auth.js";
+import { esc } from "../shared/html.js";
+import { renderMarkdown } from "../shared/markdown.js";
+import { randomToken } from "../shared/auth.js";
 
 export const siteUrl = (env) => (env.SITE_URL || "https://academy.zionstand.com").replace(/\/+$/, "");
 

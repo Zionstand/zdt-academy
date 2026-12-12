@@ -1,7 +1,7 @@
 // Public marketing pages: the academy home page (/), the course catalogue (/courses) and sitemap.xml.
 // Dates and prices that change with the launch calendar live in LAUNCH below, so copy updates are one edit.
 // Sections switch themselves on and off by date (Lagos time), so nothing stale shows after a deadline.
-import { esc } from "../../../shared/html.js";
+import { esc } from "../shared/html.js";
 import { render, ngn } from "./ui.js";
 
 export const LAUNCH = {

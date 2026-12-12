@@ -1,7 +1,7 @@
 // Zionstand Academy (academy.zionstand.com): server-rendered LMS on Workers + D1.
-import * as A from "../../../shared/auth.js";
-import { redirect, jsonResponse } from "../../../shared/html.js";
-import { renderMarkdown } from "../../../shared/markdown.js";
+import * as A from "../shared/auth.js";
+import { redirect, jsonResponse } from "../shared/html.js";
+import { renderMarkdown } from "../shared/markdown.js";
 import { nonce } from "./ui.js";
 import * as S from "./student.js";
 import * as P from "./pay.js";
@@ -14,7 +14,7 @@ import { isLegal, legalPage } from "./legal.js";
 import { activityPage } from "./activities.js";
 import * as W from "./workshop.js";
 import { render } from "./ui.js";
-import { esc } from "../../../shared/html.js";
+import { esc } from "../shared/html.js";
 
 const ROBOTS = "User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /dashboard\nDisallow: /account\nDisallow: /learn/\nDisallow: /orders\nDisallow: /payment/\nSitemap: https://academy.zionstand.com/sitemap.xml\n";
 const forbidden = () => new Response("Forbidden", { status: 403, headers: { "content-type": "text/plain" } });

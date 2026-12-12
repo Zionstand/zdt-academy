@@ -1,5 +1,5 @@
 // Academy UI: layout, styles, helpers. Server-rendered; every dynamic value goes through esc().
-import { esc, htmlResponse } from "../../../shared/html.js";
+import { esc, htmlResponse } from "../shared/html.js";
 
 export const CONFIRM_JS = "document.addEventListener('submit',function(e){var m=e.target.getAttribute&&e.target.getAttribute('data-confirm');if(m&&!window.confirm(m)){e.preventDefault()}},true);";
 export const nonce = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replace(/[+/=]/g, "");

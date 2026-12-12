@@ -2,7 +2,7 @@
 // One event at a time. To run the next workshop, change EVENT and deploy.
 // Registrations live in the academy D1 (table workshop_registrations). The table is created on first use,
 // so the page works even before migration 0008 is applied by hand.
-import { esc } from "../../../shared/html.js";
+import { esc } from "../shared/html.js";
 import { render } from "./ui.js";
 
 export const EVENT = {

@@ -1,7 +1,7 @@
 // Learner-facing pages: catalog, course, lesson player, dashboard, auth.
-import { esc, redirect } from "../../../shared/html.js";
-import * as A from "../../../shared/auth.js";
-import { renderMarkdown } from "../../../shared/markdown.js";
+import { esc, redirect } from "../shared/html.js";
+import * as A from "../shared/auth.js";
+import { renderMarkdown } from "../shared/markdown.js";
 import { render, csrf, videoEmbed, ngn, nonce } from "./ui.js";
 import { payCta, payFormHosts } from "./pay.js";
 import { certificateFor } from "./learning.js";

@@ -1,7 +1,7 @@
 // Instructor/admin area: courses, modules, lessons, students, access grants, invites.
-import { esc, redirect, jsonResponse, slugify } from "../../../shared/html.js";
-import * as A from "../../../shared/auth.js";
-import { renderMarkdown } from "../../../shared/markdown.js";
+import { esc, redirect, jsonResponse, slugify } from "../shared/html.js";
+import * as A from "../shared/auth.js";
+import { renderMarkdown } from "../shared/markdown.js";
 import { render, csrf, ngn } from "./ui.js";
 import { audit, notFound } from "./student.js";
 import { adminOrders, payMode } from "./pay.js";

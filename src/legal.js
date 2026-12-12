@@ -1,6 +1,6 @@
 // Legal pages for the academy: terms of use, privacy notice and refund policy.
 // Plain Markdown so wording can be changed without touching layout. Update UPDATED when the text changes.
-import { renderMarkdown } from "../../../shared/markdown.js";
+import { renderMarkdown } from "../shared/markdown.js";
 import { render } from "./ui.js";
 
 const UPDATED = "December 2026";

@@ -26,7 +26,7 @@ Cost: needs the Workers Paid plan (USD 5 a month). It includes 3,000 emails a mo
 2. In `wrangler.jsonc`, uncomment the `send_email` line.
 3. Check `MAIL_FROM` in `wrangler.jsonc` (default `academy@zionstand.com`). Optional: `npx wrangler secret put MAIL_REPLY_TO` is not needed; add `"MAIL_REPLY_TO": "hello@zionstand.com"` to vars if replies should go to a real inbox.
 4. Apply the migration and deploy:
-   `npx wrangler d1 migrations apply zionstand-academy --remote` then `npx wrangler deploy` (from apps/academy).
+   `npx wrangler d1 migrations apply zionstand-academy --remote` then `npx wrangler deploy`.
 5. Admin > Emails should say "Sending through Cloudflare Email Service". Open any email and press **Send me a test**.
 
 New Cloudflare sending accounts start with a low daily limit that rises with good sending history. If you hit it, emails fail with `E_DAILY_LIMIT_EXCEEDED` (shown in Recent emails); request an increase from Cloudflare.
@@ -36,7 +36,7 @@ New Cloudflare sending accounts start with a low daily limit that rises with goo
 Free plan: 3,000 a month but only 100 a day, which is too low once reminders run for more than about 100 learners. Pro is USD 20 a month for 50,000.
 
 1. Add and verify zionstand.com at resend.com (it gives DNS records to add in Cloudflare).
-2. `npx wrangler secret put RESEND_API_KEY` (from apps/academy). Never paste the key in chat or commit it.
+2. `npx wrangler secret put RESEND_API_KEY`. Never paste the key in chat or commit it.
 3. Leave `send_email` commented out. Deploy.
 
 If both are set, Cloudflare Email Service is used.

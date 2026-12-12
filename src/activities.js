@@ -4,7 +4,7 @@
 import stand from "../activities/stand-prompt-lab.html";
 import spot from "../activities/spot-the-ai-mistake.html";
 import safe from "../activities/safe-to-paste.html";
-import { esc } from "../../../shared/html.js";
+import { esc } from "../shared/html.js";
 
 const PAGES = {
   "stand-prompt-lab": { html: stand, title: "STAND prompt lab", blurb: "Sort and build prompts with the five STAND parts." },
