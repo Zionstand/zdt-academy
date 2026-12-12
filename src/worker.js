@@ -12,6 +12,7 @@ import * as B from "./badges.js";
 import * as LP from "./landing.js";
 import { isLegal, legalPage } from "./legal.js";
 import { activityPage } from "./activities.js";
+import * as W from "./workshop.js";
 import { render } from "./ui.js";
 import { esc } from "../../../shared/html.js";
 
@@ -34,6 +35,8 @@ export default {
       if (method === "GET" || method === "HEAD") {
         if (path === "/") return LP.home(env, ctx);
         if (path === "/courses") return LP.courses(env, ctx);
+        if (path === "/workshop") return W.workshopPage(env, ctx, url);
+        if (path === "/workshop/calendar.ics") return W.workshopCalendar(env);
         if (path === "/sitemap.xml") return LP.sitemap(env, url.origin);
         if (isLegal(path)) return legalPage(ctx, path);
         if (path.startsWith("/activities/")) return activityPage(path.slice(12)) || S.notFound(ctx);
@@ -66,6 +69,7 @@ export default {
         if (path === "/reset") return S.setupPost(request, env, ctx, true);
         if (path === "/forgot") return S.forgotPost(request, env, ctx);
         if (path === "/email/off") return emailOff(env, ctx, url, true); // one-click unsubscribe (RFC 8058): the token is the proof
+        if (path === "/workshop") return A.originOk(request) ? W.workshopPost(request, env, ctx, url) : forbidden(); // public form, same-origin only
         if (path === "/webhooks/paystack") return P.webhook(request, env); // signed by Paystack, no session or CSRF
         if (!session) return forbidden();
         if (!A.originOk(request)) return forbidden();
