@@ -15,7 +15,9 @@
     "MAIL_FROM": "academy@zionstand.com",
     "MAIL_FROM_NAME": "Zionstand Academy",
     // Replies to academy emails go to a real, monitored inbox.
-    "MAIL_REPLY_TO": "info@zionstand.com"
+    "MAIL_REPLY_TO": "info@zionstand.com",
+    // New workshop sign-up alerts go here (comma-separated for more than one).
+    "WORKSHOP_NOTIFY_TO": "admin@zionstand.com"
   },
   // Email: uncomment once zionstand.com is onboarded in Cloudflare Email Service (see EMAIL.md).
   // Without it (and without a RESEND_API_KEY secret) the academy logs emails as skipped and sends nothing.

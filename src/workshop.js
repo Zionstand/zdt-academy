@@ -4,6 +4,7 @@
 // so the page works even before migration 0008 is applied by hand.
 import { esc } from "../shared/html.js";
 import { render } from "./ui.js";
+import { sendTemplate, siteUrl } from "./mail.js";
 
 export const EVENT = {
   id: "ai-workshop-2027-01",
@@ -152,7 +153,26 @@ export async function workshopPost(request, env, ctx, url) {
     const rec = { kind: "workshop", event: EVENT.id, email: vals.email, name: vals.name, phone: vals.phone, role: vals.role, task: vals.task, source: vals.src, at };
     ctx.wait(fetch(env.LEAD_WEBHOOK, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(rec) }).catch((e) => console.error("workshop webhook", e?.message)));
   }
+  ctx.wait(sendWorkshopEmails(env, vals));
   return thanksPage(env, ctx, vals.name);
+}
+
+// Confirmation to the registrant and an alert to the team. Uses the academy mail setup (Resend or Cloudflare);
+// does nothing while email is not set up. Each is sent once per person (dedupe keys).
+async function sendWorkshopEmails(env, vals) {
+  const join = joinUrl(env);
+  const base = siteUrl(env);
+  await sendTemplate(env, "workshop_registered", { id: null, name: vals.name, email: vals.email },
+    { event: EVENT.title, when: EVENT.when, join: join ? `Your joining link: ${join}` : "We will email your joining link before the day.", link: `${base}/workshop/calendar.ics` },
+    { dedupe: `workshop:${EVENT.id}:${vals.email}` });
+  const to = String(env.WORKSHOP_NOTIFY_TO || env.MAIL_REPLY_TO || "").split(",").map((s) => s.trim()).filter((s) => emailOk(s));
+  if (!to.length) return;
+  const total = (await env.DB.prepare("SELECT COUNT(*) AS n FROM workshop_registrations WHERE event = ?").bind(EVENT.id).first())?.n || 0;
+  for (const addr of to) {
+    await sendTemplate(env, "workshop_admin_alert", { id: null, name: "Zionstand team", email: addr },
+      { event: EVENT.title, reg_name: vals.name, reg_email: vals.email, phone: vals.phone || "not given", role: vals.role || "not given", task: vals.task || "not given", source: vals.src || "direct", total, link: `${base}/admin/workshop` },
+      { dedupe: `workshop-alert:${EVENT.id}:${vals.email}:${addr}` });
+  }
 }
 
 // ---------- calendar ----------
