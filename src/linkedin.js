@@ -1,7 +1,7 @@
 // LinkedIn buttons for certificates. Uses LinkedIn's public "Add to profile" and "share" links,
 // so no LinkedIn app, API key or login on our side is needed. The learner signs in to LinkedIn
 // and confirms the form, which arrives prefilled with the course, issuer, date, check number and link.
-import { esc } from "../../../shared/html.js";
+import { esc } from "../shared/html.js";
 import { siteUrl } from "./mail.js";
 
 const ORG_NAME = "Zionstand Academy";
