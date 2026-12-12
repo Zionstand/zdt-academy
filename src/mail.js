@@ -62,7 +62,7 @@ export const TEMPLATES = {
     label: "Course completed", when: "When a learner completes a course and their certificate is issued.", kind: "account",
     subject: "Congratulations, you completed {{course}}",
     cta: "View your certificate",
-    body: "Hi {{first_name}},\n\nYou have completed **{{course}}**. Well done.\n\nYour certificate number is **{{code}}**. Anyone can check it at the link below, so add it to your CV or LinkedIn profile.",
+    body: "Hi {{first_name}},\n\nYou have completed **{{course}}**. Well done.\n\nYour certificate number is **{{code}}**. Anyone can check it at the link below. On that page, press **Add to LinkedIn profile** to put it on your LinkedIn in one click, or print it for your CV.",
     vars: ["first_name", "name", "course", "code", "link"],
   },
   password_reset: {

@@ -5,6 +5,7 @@ import { renderMarkdown } from "../shared/markdown.js";
 import { render, csrf, videoEmbed, ngn, nonce } from "./ui.js";
 import { payCta, payFormHosts } from "./pay.js";
 import { certificateFor } from "./learning.js";
+import { linkedinButtons } from "./linkedin.js";
 import { sendTemplate, siteUrl, later, mailMode } from "./mail.js";
 import { checkBadges, badgeNote, dashboardShelf } from "./badges.js";
 import { activityCard } from "./activities.js";
@@ -50,7 +51,7 @@ export async function coursePage(env, ctx, slug) {
   const syll = curr.map((m) => `<div style="margin-bottom:18px"><h3 style="font-size:1.05rem">${esc(m.title)}</h3><ul style="list-style:none;padding:0;margin-top:8px">${m.lessons.map((l) => `<li style="padding:8px 0;border-bottom:1px solid #eee8dc" class="row sb"><span>${done.has(l.id) ? "&#10003; " : ""}${has || l.free_preview ? `<a href="/learn/${esc(c.slug)}/${l.id}" style="text-decoration:none;color:inherit">${esc(l.title)}</a>` : esc(l.title)}</span><span class="small muted">${l.free_preview && !has ? "Free preview" : l.duration_min ? l.duration_min + " min" : ""}${!has && !l.free_preview ? " &#128274;" : ""}</span></li>`).join("")}${m.checkpoint ? `<li style="padding:8px 0;border-bottom:1px solid #eee8dc" class="row sb"><span>${has ? `<a href="/learn/${esc(c.slug)}/m/${m.id}" style="text-decoration:none;color:inherit">Checkpoint: quiz and assignment</a>` : "Checkpoint: quiz and assignment"}</span><span class="small muted">${!has ? " &#128274;" : ""}</span></li>` : ""}</ul></div>`).join("");
   const pct = all.length ? Math.round((done.size / all.length) * 100) : 0;
   const cert = has && ctx.session ? await certificateFor(env, ctx.session.user, c) : null;
-  if (cert) cta = `<a class="btn" href="/certificates/${esc(cert.code)}">View your certificate</a><p style="margin-top:10px"><a class="small" href="/learn/${esc(c.slug)}/${(all[0] || {}).id}">Review the lessons</a></p>`;
+  if (cert) cta = `<a class="btn" href="/certificates/${esc(cert.code)}">View your certificate</a><p style="margin-top:10px">${linkedinButtons(env, { ...cert, course_title: c.title }, { compact: true })}</p><p style="margin-top:10px"><a class="small" href="/learn/${esc(c.slug)}/${(all[0] || {}).id}">Review the lessons</a></p>`;
   const body = `<section class="hero"><div class="wrap"><span class="eyebrow" style="color:var(--red-hi)">${esc(c.level)}${c.status !== "published" ? " &middot; DRAFT (staff only)" : ""}</span><h1>${esc(c.title)}</h1><p>${esc(c.summary)}</p></div></section>
 <section class="section"><div class="wrap split"><div><div class="prose">${renderMarkdown(c.description_md)}</div><h2 style="margin:36px 0 12px">Curriculum</h2>${syll || '<p class="muted">Lessons are being added.</p>'}</div>
 <aside class="card" style="position:sticky;top:84px">${courseCover(c)}${has && all.length ? `<div class="bar" style="margin-bottom:6px"><i style="width:${pct}%"></i></div><p class="small muted" style="margin-bottom:14px">${pct}% complete</p>` : ""}${cta}<p class="small muted" style="margin-top:14px">${all.length} lesson${all.length === 1 ? "" : "s"} &middot; ${esc(c.level)}</p></aside></div></section>`;
