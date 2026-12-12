@@ -87,12 +87,13 @@ export function csp(n, formHosts = "") {
 
 export const csrf = (s) => `<input type="hidden" name="_csrf" value="${esc(s.csrf)}">`;
 
-export function render({ title, body, session, n, desc = "Courses, mentorship, events and corporate training in digital technology from Zionstand Academy.", script = "", status = 200, flash = null, robots = "", formHosts = "", extraCss = "", og = null }) {
+export function render({ title, body, session, n, desc = "Courses, mentorship, events and corporate training in digital technology from Zionstand Academy.", script = "", status = 200, flash = null, robots = "", formHosts = "", extraCss = "", og = null, path = "", adminInfo = null }) {
   const staff = session && (session.user.role === "admin" || session.user.role === "instructor");
   const nav = session
     ? `<a href="/courses">Courses</a><a href="/events">Events</a><a href="/dashboard">My learning</a><a href="/badges">My badges</a>${staff ? `<a href="/admin/">Manage</a>` : ""}<a href="/account">Account</a><form method="post" action="/logout">${csrf(session)}<button type="submit">Log out</button></form>`
     : `<a href="/courses">Courses</a><a href="/events">Events</a><a href="/login">Log in</a><a class="cta" href="/signup">Sign up free</a>`;
   const f = flash ? `<div class="flash ${flash.type}" role="status">${esc(flash.text)}</div>` : "";
+  if (staff && path.startsWith("/admin")) return adminShell({ title, body, session, n, script, status, f, path, adminInfo, extraCss, formHosts });
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(desc)}">${robots ? `<meta name="robots" content="${robots}">` : ""}${og ? `<meta property="og:type" content="website"><meta property="og:site_name" content="Zionstand Academy"><meta property="og:title" content="${esc(og.title)}"><meta property="og:description" content="${esc(og.desc)}"><meta property="og:url" content="${esc(og.url)}"><meta property="og:image" content="${esc(og.image || "https://zionstand.com/assets/brand/logo.png")}">` : ""}<link rel="icon" href="https://zionstand.com/assets/brand/icon.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet"><style>${CSS}${extraCss}</style></head><body><header class="top"><div class="wrap"><a class="brand" href="/">${MARK}Zionstand<small>Academy</small></a><nav class="nav" aria-label="Main">${nav}</nav></div></header><main>${f ? `<div class="wrap" style="padding-top:20px">${f}</div>` : ""}${body}</main><footer class="foot"><div class="wrap"><b style="color:#fff">Zionstand Academy</b> &middot; the learning and empowerment arm of <a href="https://zionstand.com">Zionstand</a><nav class="cols" aria-label="Footer"><a href="/courses">Courses</a><a href="/events">Events</a><a href="/#mentorship">Mentorship</a><a href="/#events">Events</a><a href="/#community">Community</a><a href="/#teams">Corporate training</a><a href="/#faq">FAQ</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refunds">Refunds</a><a href="mailto:info@zionstand.com">Support: info@zionstand.com</a></nav></div></footer><script nonce="${n}">${CONFIRM_JS}${script}</script></body></html>`;
   return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts) });
 }
@@ -113,3 +114,56 @@ export function videoEmbed(url) {
 }
 
 export const ngn = (n) => (n > 0 ? "₦" + Number(n).toLocaleString("en-NG") : "Free");
+
+// ---------- admin shell: left sidebar grouped by job, content on the right ----------
+const ICON = {
+  home: "M3 11 12 4l9 7v9h-6v-6H9v6H3z", book: "M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM8 7h7", chart: "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  check: "M4 12l5 5L20 6", cal: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4", mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
+  users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 0 0 0-6M22 21c0-3-2-5-4-5.5",
+  award: "M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM8.5 14 7 22l5-3 5 3-1.5-8", card: "M3 6h18v12H3zM3 10h18", mail: "M3 6h18v12H3zM3 7l9 6 9-6",
+  shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", out: "M14 4h6v16h-6M10 16l-4-4 4-4M6 12h10", eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+};
+const ADMIN_NAV = [
+  ["Overview", [["/admin/", "Dashboard", "home"]]],
+  ["Learning", [["/admin/courses", "Courses", "book"], ["/admin/progress", "Progress", "chart"], ["/admin/reviews", "Reviews", "check", "reviews"]]],
+  ["Live and community", [["/admin/events", "Events", "cal"], ["/admin/workshop", "Workshop", "mic"]]],
+  ["People", [["/admin/students", "Learners", "users"], ["/admin/badges", "Badges", "award"]]],
+  ["Business", [["/admin/orders", "Orders", "card"]]],
+  ["Settings", [["/admin/emails", "Emails", "mail", "", true], ["/admin/team", "Team", "shield", "", true]]],
+];
+const ADMIN_CSS = `body{background:var(--paper)}.ad{display:flex;min-height:100vh}
+.ad-side{flex:0 0 248px;background:var(--ink);color:#c9ccd6;padding:18px 12px;display:flex;flex-direction:column;gap:16px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.ad-brand{display:flex;align-items:center;gap:10px;padding:4px 8px;color:#fff;text-decoration:none;font-weight:700}.ad-brand small{display:block;color:#ff8a8f;font-weight:500;font-size:.75rem}
+.ad-grp{display:flex;flex-direction:column;gap:2px}.ad-grp h2{font:600 .72rem var(--body);color:#7d8296;padding:0 10px 4px;margin:0;letter-spacing:0}
+.ad-side a.it{display:flex;align-items:center;gap:10px;min-height:38px;padding:0 10px;border-radius:9px;color:#c9ccd6;text-decoration:none;font-size:.92rem}
+.ad-side a.it:hover{background:#1a1d27;color:#fff}.ad-side a.it.on{background:var(--red);color:#fff;font-weight:600}
+.ad-side a.it .n{margin-left:auto;background:var(--red);color:#fff;border-radius:99px;font-size:.7rem;font-weight:700;padding:1px 7px}.ad-side a.it.on .n{background:#fff;color:var(--red)}
+.ad-side svg{flex:none}.ad-foot{margin-top:auto;border-top:1px solid #22263a;padding-top:12px;display:flex;flex-direction:column;gap:2px}
+.ad-foot form{margin:0}.ad-foot button{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;min-height:38px;padding:0 10px;border-radius:9px;color:#c9ccd6;font-size:.92rem;cursor:pointer;width:100%}.ad-foot button:hover{background:#1a1d27;color:#fff}
+.ad-me{display:flex;align-items:center;gap:10px;padding:8px 10px;font-size:.85rem}.ad-me i{width:30px;height:30px;border-radius:50%;background:var(--red);color:#fff;display:grid;place-items:center;font-style:normal;font-weight:600}
+.ad-main{flex:1;min-width:0}.ad-main .section{padding:28px 0 56px}.ad-main .wrap{width:auto;max-width:1240px;margin:0;padding:0 clamp(16px,3vw,40px)}
+.ad-main h1,.ad-main h2,.ad-main h3{font-family:var(--body);font-weight:700;letter-spacing:-.01em}.ad-flash{padding:20px clamp(16px,3vw,40px) 0;max-width:1240px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:18px 0}.panel table td:first-child{min-width:190px}.kpi{background:#fff;border:1px solid #e6e0d6;border-radius:14px;padding:16px 18px}.kpi span{display:block;font-size:.82rem;color:var(--muted)}.kpi b{display:block;font:700 1.8rem var(--body);margin:4px 0;white-space:nowrap}.kpi small{color:var(--ok);font-weight:500}
+.panels{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start;margin-bottom:18px}.panel{background:#fff;border:1px solid #e6e0d6;border-radius:14px;padding:18px 20px;min-width:0}.panel h2{font:700 1.05rem var(--body);margin-bottom:12px}
+.todo{display:flex;justify-content:space-between;gap:10px;align-items:center;min-height:46px;padding:8px 12px;border-radius:10px;background:#faf8f4;border:1px solid #eee8dc;color:var(--text);text-decoration:none;margin-bottom:8px;font-size:.92rem}.todo b{color:var(--red)}.todo.done b{color:var(--ok)}
+.bars{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px;align-items:end;height:170px;border-bottom:1px solid #e6e0d6}.bars div{display:flex;flex-direction:column;justify-content:flex-end;height:100%;text-align:center;font-size:.72rem;color:var(--muted)}.bars i{display:block;background:var(--red);border-radius:6px 6px 0 0;min-height:2px;margin-top:4px}
+.barlabels{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px;font-size:.72rem;color:var(--muted);text-align:center;margin-top:6px}
+.upc{display:flex;gap:12px;align-items:center;margin-bottom:12px;text-decoration:none;color:var(--text)}.upc .d{flex:0 0 50px;text-align:center;background:var(--paper);border-radius:10px;padding:6px 0;line-height:1.1}.upc .d b{display:block;font-size:1.2rem}.upc .d span{font-size:.7rem;color:var(--muted)}
+@media(max-width:900px){.ad{flex-direction:column}.ad-side{position:static;height:auto;flex-basis:auto;flex-direction:row;flex-wrap:nowrap;overflow-x:auto;gap:4px;padding:10px}.ad-grp{flex-direction:row}.ad-grp h2,.ad-foot,.ad-brand small{display:none}.ad-side a.it{white-space:nowrap}.ad-brand{padding-right:12px}}
+@media print{.ad-side{display:none}}`;
+
+function adminShell({ title, body, session, n, script, status, f, path, adminInfo, extraCss, formHosts }) {
+  const isAdmin = session.user.role === "admin";
+  const on = (h) => (h === "/admin/" ? path === "/admin" || path === "/admin/" : path === h || path.startsWith(h + "/") || path.startsWith(h + "."));
+  const svg = (k) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
+  const counts = adminInfo || {};
+  const groups = ADMIN_NAV.map(([name, items]) => {
+    const vis = items.filter((it) => !it[4] || isAdmin);
+    if (!vis.length) return "";
+    return `<div class="ad-grp"><h2>${esc(name)}</h2>${vis.map(([h, l, ic, countKey]) => `<a class="it${on(h) ? " on" : ""}" href="${h}"${on(h) ? ' aria-current="page"' : ""}>${svg(ic)}${esc(l)}${countKey && counts[countKey] ? `<span class="n">${counts[countKey]}</span>` : ""}</a>`).join("")}</div>`;
+  }).join("");
+  const initial = esc((session.user.name || session.user.email || "?").trim().charAt(0).toUpperCase());
+  const side = `<nav class="ad-side" aria-label="Admin"><a class="ad-brand" href="/admin/">${MARK}<span>Zionstand<small>Academy admin</small></span></a>${groups}<div class="ad-foot"><a class="it" href="/" target="_blank" rel="noopener">${svg("eye")}View academy</a><div class="ad-me"><i>${initial}</i><span>${esc(session.user.name || session.user.email)}<br><span class="muted">${esc(session.user.role)}</span></span></div><form method="post" action="/logout">${csrf(session)}<button type="submit">${svg("out")}Log out</button></form></div></nav>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="robots" content="noindex"><link rel="icon" href="https://zionstand.com/assets/brand/icon.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"><style>${CSS}${ADMIN_CSS}${extraCss}</style></head><body><div class="ad">${side}<main class="ad-main">${f ? `<div class="ad-flash">${f}</div>` : ""}${body}</main></div><script nonce="${n}">${CONFIRM_JS}${script}</script></body></html>`;
+  return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts) });
+}
