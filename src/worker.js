@@ -15,6 +15,7 @@ import { activityPage } from "./activities.js";
 import * as W from "./workshop.js";
 import * as EV from "./events.js";
 import * as F from "./files.js";
+import * as N from "./nudges.js";
 import { render } from "./ui.js";
 import { esc } from "../shared/html.js";
 
@@ -59,6 +60,7 @@ export default {
         if (path === "/reset") return S.setupGet(env, ctx, url, true);
         if (path === "/forgot") return session ? redirect("/account") : S.forgotPage(env, ctx);
         if (path === "/email/off") return emailOff(env, ctx, url, false);
+        if (path === "/rewards/starter-guide") return N.guideDownload(env, ctx);
         if (path === "/payment/callback") return P.callback(env, ctx, url);
         if (path === "/orders" && session) return P.myOrders(env, ctx);
         if (!session) return path === "/badges" || path === "/dashboard" || path === "/orders" || path === "/account" || path.startsWith("/admin") ? needLogin() : S.notFound(ctx);
@@ -113,7 +115,9 @@ export default {
   // Daily at 07:00 UTC (08:00 in Lagos): lesson reminders.
   async scheduled(event, env, exec) {
     if (!env.DB) return;
-    exec.waitUntil(M.dailyReminders(env).then((r) => console.log("daily reminders", JSON.stringify(r))).catch((e) => console.error("daily reminders failed", e?.stack || e?.message)));
+    // The finish-by email runs first so a learner who gets it is not also sent a lesson reminder the same morning.
+    exec.waitUntil(N.finishByPass(env).then((r) => console.log("finish-by", JSON.stringify(r))).catch((e) => console.error("finish-by failed", e?.stack || e?.message))
+      .then(() => M.dailyReminders(env)).then((r) => console.log("daily reminders", JSON.stringify(r))).catch((e) => console.error("daily reminders failed", e?.stack || e?.message)));
   },
 };
 

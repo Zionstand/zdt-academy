@@ -4,6 +4,7 @@ import { renderMarkdown } from "../shared/markdown.js";
 import { render, csrf } from "./ui.js";
 import { notFound, audit, enrolled, curriculum } from "./student.js";
 import { sendTemplate, siteUrl } from "./mail.js";
+import { isPlanCourse, sendPlanComplete } from "./nudges.js";
 import { checkBadges, badgeNote } from "./badges.js";
 import { linkedinButtons, certUrl } from "./linkedin.js";
 
@@ -83,7 +84,8 @@ export async function certificateFor(env, user, course) {
   const cert = await env.DB.prepare("SELECT code, issued_at FROM certificates WHERE user_id = ? AND course_id = ?").bind(user.id, course.id).first();
   if (ins.meta?.changes && cert) {
     await audit(env, user.id, "certificate_issued", course.title);
-    await sendTemplate(env, "certificate", user, { course: course.title, code: cert.code, link: `${siteUrl(env)}/certificates/${cert.code}` }, { dedupe: `certificate:${cert.code}` });
+    if (isPlanCourse(env, course.slug)) await sendPlanComplete(env, user, course, cert);
+    else await sendTemplate(env, "certificate", user, { course: course.title, code: cert.code, link: `${siteUrl(env)}/certificates/${cert.code}` }, { dedupe: `certificate:${cert.code}` });
     await checkBadges(env, user);
   }
   return cert;
@@ -223,7 +225,7 @@ async function learnerRows(env, courseId) {
 
 export async function progressIndex(env, ctx, subnav) {
   const { results } = await env.DB.prepare("SELECT c.id, c.title, c.status, (SELECT COUNT(*) FROM enrollments e WHERE e.course_id = c.id) AS learners, (SELECT COUNT(*) FROM certificates ce WHERE ce.course_id = c.id) AS completed, (SELECT COUNT(DISTINCT p.user_id) FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE l.course_id = c.id) AS started FROM courses c ORDER BY c.position, c.id").all();
-  return render({ ...ctx, title: "Progress | Academy", robots: "noindex", body: wrap(`${subnav("/admin/progress")}<h1 style="font-size:2rem;margin-bottom:6px">Learner progress</h1><p class="muted" style="margin-bottom:16px">Open a course to see each learner's lessons, quiz scores, assignments and certificate.</p><table><tr><th>Course</th><th>Learners</th><th>Started</th><th>Completed</th><th>Completion rate</th></tr>${results.map((c) => `<tr><td><a href="/admin/courses/${c.id}/progress"><b>${esc(c.title)}</b></a>${c.status !== "published" ? ' <span class="pill">draft</span>' : ""}</td><td>${c.learners}</td><td>${c.started}</td><td>${c.completed}</td><td>${pctOf(c.completed, c.learners)}%</td></tr>`).join("") || '<tr><td colspan="5" class="muted">No courses yet.</td></tr>'}</table>`) });
+  return render({ ...ctx, title: "Progress | Academy", robots: "noindex", body: wrap(`${subnav("/admin/progress")}<h1 style="font-size:2rem;margin-bottom:6px">Learner progress</h1><p class="muted" style="margin-bottom:16px">Open a course to see each learner's lessons, quiz scores, assignments and certificate. See where learners stop on the <a href="/admin/funnel">completion funnel</a>.</p><table><tr><th>Course</th><th>Learners</th><th>Started</th><th>Completed</th><th>Completion rate</th></tr>${results.map((c) => `<tr><td><a href="/admin/courses/${c.id}/progress"><b>${esc(c.title)}</b></a>${c.status !== "published" ? ' <span class="pill">draft</span>' : ""}</td><td>${c.learners}</td><td>${c.started}</td><td>${c.completed}</td><td>${pctOf(c.completed, c.learners)}%</td></tr>`).join("") || '<tr><td colspan="5" class="muted">No courses yet.</td></tr>'}</table>`) });
 }
 
 const fmt = (s) => (s ? esc(String(s).slice(0, 16).replace("T", " ")) : '<span class="muted">never</span>');
@@ -236,7 +238,7 @@ export async function courseProgress(env, ctx, subnav, courseId) {
   const avg = rows.length ? Math.round(rows.reduce((s, r) => s + pctOf(r.st.lessonsDone, r.st.lessonsTotal), 0) / rows.length) : 0;
   const cards = [[rows.length, "Learners"], [started, "Started"], [completed, "Completed"], [avg + "%", "Average lessons done"]].map(([n, l]) => `<div class="card"><b style="font:600 1.8rem var(--head);display:block">${n}</b>${l}</div>`).join("");
   const table = `<table><tr><th>Learner</th><th>Lessons</th><th>Quizzes passed</th><th>Assignments in</th><th>Last active</th><th>Certificate</th></tr>${rows.map((r) => { const p = pctOf(r.st.lessonsDone, r.st.lessonsTotal); return `<tr><td>${esc(r.name)}<div class="small muted">${esc(r.email)} &middot; enrolled ${esc(r.enrolled_at.slice(0, 10))} (${esc(r.source)})</div></td><td style="min-width:140px"><div class="bar" style="margin:6px 0 4px"><i style="width:${p}%"></i></div><span class="small">${r.st.lessonsDone}/${r.st.lessonsTotal} &middot; ${p}%</span></td><td>${r.st.quizzesPassed}/${r.st.quizzes}<div class="small muted">${r.st.modules.filter((m) => m.qn).map((m) => (m.best === null ? "&ndash;" : m.best + "%")).join(" ")}</div></td><td>${r.st.assignsIn}/${r.st.assigns}${r.st.modules.some((m) => m.sub === "needs_work") ? ' <span class="pill paid">needs work</span>' : ""}</td><td class="small">${fmt(r.last_at)}</td><td>${r.cert ? `<a href="/certificates/${esc(r.cert)}" class="small">${esc(r.cert)}</a>` : '<span class="muted small">not yet</span>'}</td></tr>`; }).join("") || '<tr><td colspan="6" class="muted">No learners yet.</td></tr>'}</table>`;
-  return render({ ...ctx, title: `Progress: ${c.title} | Academy`, robots: "noindex", body: wrap(`${subnav("/admin/progress")}<p class="small"><a href="/admin/progress">&larr; All courses</a></p><div class="row sb" style="margin:10px 0 4px"><h1 style="font-size:1.8rem">${esc(c.title)}</h1><a class="btn sec sm" href="/admin/courses/${c.id}/progress.csv">Download CSV</a></div><div class="grid g2" style="margin:18px 0">${cards}</div>${table}`) });
+  return render({ ...ctx, title: `Progress: ${c.title} | Academy`, robots: "noindex", body: wrap(`${subnav("/admin/progress")}<p class="small"><a href="/admin/progress">&larr; All courses</a></p><div class="row sb" style="margin:10px 0 4px"><h1 style="font-size:1.8rem">${esc(c.title)}</h1><span class="row" style="gap:8px"><a class="btn sec sm" href="/admin/funnel?course=${c.id}">Completion funnel</a><a class="btn sec sm" href="/admin/courses/${c.id}/progress.csv">Download CSV</a></span></div><div class="grid g2" style="margin:18px 0">${cards}</div>${table}`) });
 }
 
 const csvCell = (v) => { const s = String(v ?? ""); return /^[=+\-@]/.test(s) ? `"'${s.replace(/"/g, '""')}"` : /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
