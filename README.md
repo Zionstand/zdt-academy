@@ -9,7 +9,7 @@ The academy LMS at https://academy.zionstand.com. One Cloudflare Worker.
 | Entry | `src/worker.js` |
 | Shared helpers | `shared/` (login, passwords, sessions, markdown, HTML escaping) |
 
-This repo was split out of `Zionstand/zionstand-website` (where it lived in `apps/academy/`) on 12 Dec 2026, with its git history. The main site stays in that repo. `shared/` is a copy: a fix to login or markdown code there must be copied here too, and the reverse.
+This repo was split out of `Zionstand/zionstand-website` (where it lived in ``) on 12 Dec 2026, with its git history. The main site stays in that repo. `shared/` is a copy: a fix to login or markdown code there must be copied here too, and the reverse.
 
 ## What it does
 
