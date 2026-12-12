@@ -4,6 +4,7 @@
 import { esc } from "../shared/html.js";
 import { renderMarkdown } from "../shared/markdown.js";
 import { randomToken } from "../shared/auth.js";
+import { reminderKey, reminderExtras } from "./nudges.js";
 
 export const siteUrl = (env) => (env.SITE_URL || "https://academy.zionstand.com").replace(/\/+$/, "");
 
@@ -100,6 +101,43 @@ export const TEMPLATES = {
     body: "New registration for **{{event}}**.\n\n**Name:** {{reg_name}}\n\n**Email:** {{reg_email}}\n\n**WhatsApp:** {{phone}}\n\n**Role:** {{role}}\n\n**Task:** {{task}}\n\n**Came from:** {{source}}\n\nTotal registered so far: **{{total}}**.",
     vars: ["event", "reg_name", "reg_email", "phone", "role", "task", "source", "total", "link"],
   },
+  // AI Literacy in 7 Days nudge sequence (see nudges.js). These replace the generic enrolled, next lesson and
+  // course completed emails for that one course only.
+  ai7_welcome: {
+    label: "AI Literacy: welcome and 7-day plan", when: "When someone enrols in AI Literacy in 7 Days. Sent instead of the generic enrolled email.", kind: "account",
+    subject: "Your 7-day plan: {{course}}",
+    cta: "Start Day 1",
+    body: "Hi {{first_name}},\n\nYou are in. **{{course}}** takes about 10 minutes a day. Here is your plan:\n\n{{plan}}\n\nEach day ends with a short quiz and a small task you do with a real AI assistant. Do one day at a time. If you miss a day, pick up the next morning.\n\n{{deadline_line}}\n\nThe course is free to join until {{free_until}}. Start Day 1 now while it is fresh.",
+    vars: ["first_name", "name", "course", "plan", "total", "finish_by", "free_until", "deadline_line", "link"],
+  },
+  ai7_reminder: {
+    label: "AI Literacy: reminder after a day away", when: "8:00 Lagos time, to AI Literacy learners who have not studied for about a day. Max one a day, never twice for the same lesson. Sent instead of the generic next lesson reminder.", kind: "reminder",
+    subject: "Day {{day}} is waiting: {{lesson}}",
+    cta: "Continue the course",
+    body: "Hi {{first_name}},\n\nYou have done {{done}} of {{total}} days of **{{course}}**. Next up is **Day {{day}}: {{lesson}}**. It takes about {{minutes}} minutes.\n\n{{deadline_line}}\n\nOne lesson today keeps you on track.",
+    vars: ["first_name", "name", "course", "day", "lesson", "minutes", "done", "total", "percent", "deadline_line", "link"],
+  },
+  ai7_midway: {
+    label: "AI Literacy: midway (3 of 7 done)", when: "Right after an AI Literacy learner completes their 3rd lesson. Once per learner.", kind: "reminder",
+    subject: "{{done}} of {{total}} done, {{first_name}}. Keep going",
+    cta: "Start the next day",
+    body: "Hi {{first_name}},\n\nYou have finished **{{done}} of {{total}} days** of {{course}}. The groundwork is done. From here on you put AI to work on your own tasks.\n\nNext up: **{{lesson}}**. {{left}} days to go.\n\n{{deadline_line}}",
+    vars: ["first_name", "name", "course", "done", "total", "left", "lesson", "deadline_line", "link"],
+  },
+  ai7_finish_by: {
+    label: "AI Literacy: finish-by reminder", when: "Once, at 8:00 Lagos time in the days before the finish-by date (from 20 to 24 January 2027), to everyone enrolled who has not finished.", kind: "reminder",
+    subject: "{{first_name}}, finish by {{finish_by}} for your free guide",
+    cta: "Continue the course",
+    body: "Hi {{first_name}},\n\nA quick heads-up: learners who finish **{{course}}** by **{{finish_by}}** get the **AI Starter Guide for Nigerian Professionals** (PDF) free, along with their certificate.\n\nYou have done {{done}} of {{total}} days. What is left: {{todo}}. At about 10 minutes a day you can still make it.\n\nYour progress is saved, so pick up exactly where you stopped.",
+    vars: ["first_name", "name", "course", "done", "total", "left", "todo", "finish_by", "free_until", "link"],
+  },
+  ai7_complete: {
+    label: "AI Literacy: completed", when: "When an AI Literacy learner earns the certificate. Sent instead of the generic course completed email.", kind: "account",
+    subject: "You did it: {{course}} complete",
+    cta: "View your certificate",
+    body: "Hi {{first_name}},\n\nYou have completed **{{course}}**. Well done.\n\nYour certificate number is **{{code}}**. Open it with the button below and press **Add to LinkedIn profile** to show it on your LinkedIn in one click. A short post about what you learned, tagging Zionstand Academy, helps others find the course too.\n\n{{guide}}\n\n**What next?** You now know what AI is good at and how to ask it well. **{{next_course}}** is the next step: short lessons on using AI for your real work, from emails and reports to spreadsheets and research. [See {{next_course}}]({{next_link}})",
+    vars: ["first_name", "name", "course", "code", "guide", "next_course", "next_link", "link"],
+  },
   announcement: {
     label: "Message to learners", when: "Sent by an admin from the Emails page. The subject and text are written each time.", kind: "reminder",
     subject: "{{subject}}", cta: "", body: "{{message}}", vars: ["first_name", "name", "course"], fixed: true,
@@ -141,7 +179,7 @@ async function unsubLink(env, user) {
 export async function compose(env, key, user, vars = {}, tpl = null) {
   const t = tpl || (await loadTemplate(env, key));
   const v = { name: user?.name || "", first_name: firstName(user?.name, user?.email), ...vars };
-  const raw = new Set(["link", "message", "feedback"]);
+  const raw = new Set(["link", "message", "feedback", "plan", "deadline_line", "guide", "next_link"]); // built by code, never from learner input
   const subject = fill(t.subject, v).slice(0, 200) || "Zionstand Academy";
   const md = fill(t.body, v, raw);
   const off = t.kind === "reminder" ? await unsubLink(env, user) : "";
@@ -225,20 +263,23 @@ export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}
       AND NOT EXISTS (SELECT 1 FROM certificates ce WHERE ce.user_id = e.user_id AND ce.course_id = e.course_id)
       AND e.created_at > datetime('now', '-60 days')
     ORDER BY e.created_at DESC LIMIT 2000`).all();
-  const recent = new Set((await env.DB.prepare("SELECT DISTINCT user_id FROM email_log WHERE template IN ('next_lesson','comeback') AND status = 'sent' AND created_at > datetime('now', '-20 hours')").all()).results.map((r) => r.user_id));
+  const recent = new Set((await env.DB.prepare("SELECT DISTINCT user_id FROM email_log WHERE template IN ('next_lesson','comeback','ai7_reminder','ai7_finish_by','ai7_midway') AND status = 'sent' AND created_at > datetime('now', '-20 hours')").all()).results.map((r) => r.user_id));
   let sent = 0, checked = 0;
   for (const r of results) {
     if (sent >= limit) break;
     if (recent.has(r.user_id)) continue;
     const last = Math.max(...[r.enrolled_at, r.last_lesson, r.last_quiz, r.last_sub].map(parseUtc).filter(Number.isFinite));
     const hours = (now - last) / 36e5;
-    const key = hours >= 20 && hours < 6 * 24 ? "next_lesson" : hours >= 7 * 24 && hours < 30 * 24 ? "comeback" : "";
+    let key = hours >= 20 && hours < 6 * 24 ? "next_lesson" : hours >= 7 * 24 && hours < 30 * 24 ? "comeback" : "";
     if (!key) continue;
+    const planKey = key === "next_lesson" ? reminderKey(env, r.slug) : "";
     checked++;
     const step = await nextStep(env, r.user_id, r.course_id, r.slug);
     if (!step) continue;
     const user = { id: r.user_id, email: r.email, name: r.name, email_token: r.email_token, email_opt_out: r.email_opt_out };
-    const res = await sendTemplate(env, key, user, { course: r.title, lesson: step.title, minutes: step.minutes, percent: step.percent, done: step.done, total: step.total, link: step.link }, { dedupe: `${key}:${r.user_id}:${r.course_id}:${step.ref}` });
+    const vars = { course: r.title, lesson: step.title, minutes: step.minutes, percent: step.percent, done: step.done, total: step.total, link: step.link };
+    // The plan course gets its own wording; the dedupe key stays next_lesson so switching never double-sends.
+    const res = await sendTemplate(env, planKey || key, user, planKey ? { ...vars, ...reminderExtras(env, step) } : vars, { dedupe: `${key}:${r.user_id}:${r.course_id}:${step.ref}` });
     if (res === "sent") { sent++; recent.add(r.user_id); }
   }
   return { sent, checked };

@@ -12,6 +12,7 @@ import { sendTemplate, siteUrl } from "./mail.js";
 import { workshopAdmin, workshopCsv } from "./workshop.js";
 import * as EV from "./events.js";
 import * as F from "./files.js";
+import * as N from "./nudges.js";
 
 const back = (path, ok, err) => redirect(`${path}?${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
 const int = (v, d = 0) => { const n = parseInt(String(v), 10); return Number.isFinite(n) ? n : d; };
@@ -142,7 +143,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
       if (!u) return back(`/admin/courses/${cid}`, "", "No account with that email. Ask them to sign up first.");
       const ins = await env.DB.prepare("INSERT INTO enrollments (user_id, course_id, source) VALUES (?,?,'granted') ON CONFLICT(user_id, course_id) DO NOTHING").bind(u.id, cid).run();
       const c = await env.DB.prepare("SELECT title, slug, status FROM courses WHERE id = ?").bind(cid).first();
-      if (ins.meta?.changes && c && c.status === "published") { const p = sendTemplate(env, "enrolled", u, { course: c.title, link: `${siteUrl(env)}/courses/${c.slug}` }, { dedupe: `enrolled:${u.id}:${cid}` }); if (ctx.wait) ctx.wait(p); else await p; }
+      if (ins.meta?.changes && c && c.status === "published") { const p = N.isPlanCourse(env, c.slug) ? N.sendPlanWelcome(env, u, { id: cid, title: c.title, slug: c.slug }) : sendTemplate(env, "enrolled", u, { course: c.title, link: `${siteUrl(env)}/courses/${c.slug}` }, { dedupe: `enrolled:${u.id}:${cid}` }); if (ctx.wait) ctx.wait(p); else await p; }
       await audit(env, ctx.session.user.id, "access_granted", `${email} -> course ${cid}`);
       return back(`/admin/courses/${cid}`, "Access granted.");
     }
@@ -154,6 +155,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
     }
     if (path === "/admin/events/save") return EV.adminEventSave(env, ctx, f);
     if (path === "/admin/events/delete") return EV.adminEventDelete(env, ctx, f);
+    if (path === "/admin/funnel/guide") return N.guideUpload(request, env, ctx, f);
     if (path === "/admin/files/upload") return F.upload(request, env, ctx, f);
     if (path === "/admin/files/update") return F.update(env, ctx, f);
     if (path === "/admin/modules/checkpoint") return L.moduleCheckpointSave(env, ctx, f);
@@ -186,6 +188,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
   if ((mm = path.match(/^\/admin\/modules\/(\d+)$/))) return (await L.moduleCheckpointEditor(env, ctx, subnav, Number(mm[1]))) || notFound(ctx);
   if ((mm = path.match(/^\/admin\/courses\/(\d+)\/progress$/))) return (await L.courseProgress(env, ctx, subnav, Number(mm[1]))) || notFound(ctx);
   if ((mm = path.match(/^\/admin\/courses\/(\d+)\/progress\.csv$/))) return L.courseProgressCsv(env, Number(mm[1]));
+  if (path === "/admin/funnel") return N.funnelPage(env, ctx, subnav, url);
   if (path === "/admin/progress") return L.progressIndex(env, ctx, subnav);
   if (path === "/admin/reviews") return L.reviewQueue(env, ctx, subnav, url);
   if (path === "/admin/events") return EV.adminEvents(env, ctx, subnav, url);
@@ -199,7 +202,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
   if (path === "/admin/team") return role === "admin" ? teamPage(env, ctx, url) : notFound(ctx);
   if (path === "/admin/badges") return BG.adminBadges(env, ctx, subnav, url);
   if (path === "/admin/emails") return role === "admin" ? E.emailsPage(env, ctx, subnav) : notFound(ctx);
-  if ((mm = path.match(/^\/admin\/emails\/([a-z_]+)$/))) return role === "admin" ? (await E.emailEditor(env, ctx, subnav, mm[1])) || notFound(ctx) : notFound(ctx);
+  if ((mm = path.match(/^\/admin\/emails\/([a-z0-9_]+)$/))) return role === "admin" ? (await E.emailEditor(env, ctx, subnav, mm[1])) || notFound(ctx) : notFound(ctx);
   return notFound(ctx);
 }
 
