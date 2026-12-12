@@ -13,6 +13,7 @@ import * as LP from "./landing.js";
 import { isLegal, legalPage } from "./legal.js";
 import { activityPage } from "./activities.js";
 import * as W from "./workshop.js";
+import * as EV from "./events.js";
 import * as F from "./files.js";
 import { render } from "./ui.js";
 import { esc } from "../shared/html.js";
@@ -38,6 +39,7 @@ export default {
         if (path === "/courses") return LP.courses(env, ctx);
         if (path === "/workshop") return W.workshopPage(env, ctx, url);
         if (path === "/workshop/calendar.ics") return W.workshopCalendar(env);
+        if (path === "/events") return EV.eventsPage(env, ctx, url);
         if (path === "/sitemap.xml") return LP.sitemap(env, url.origin);
         if (isLegal(path)) return legalPage(ctx, path);
         const fm = path.match(/^\/files\/(\d+)\/[^/]+$/);
@@ -45,6 +47,8 @@ export default {
         if (path.startsWith("/activities/")) return activityPage(path.slice(12)) || S.notFound(ctx);
         let m;
         if ((m = path.match(/^\/courses\/([a-z0-9-]+)$/))) return S.coursePage(env, ctx, m[1]);
+        if ((m = path.match(/^\/events\/([a-z0-9-]+)\.ics$/))) return EV.eventIcs(env, m[1]);
+        if ((m = path.match(/^\/events\/([a-z0-9-]+)$/))) return EV.eventPage(env, ctx, m[1], url);
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)$/))) return S.lessonPage(env, ctx, m[1], Number(m[2]));
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/m\/(\d+)$/))) return L.checkpointPage(env, ctx, m[1], Number(m[2]), url);
         if ((m = path.match(/^\/certificates\/(ZA-[A-Z0-9]{10})$/))) return L.certificatePage(env, ctx, m[1], url);
@@ -74,6 +78,8 @@ export default {
         if (path === "/email/off") return emailOff(env, ctx, url, true); // one-click unsubscribe (RFC 8058): the token is the proof
         if (path === "/workshop") return A.originOk(request) ? W.workshopPost(request, env, ctx, url) : forbidden(); // public form, same-origin only
         if (path === "/webhooks/paystack") return P.webhook(request, env); // signed by Paystack, no session or CSRF
+        const evm = path.match(/^\/events\/([a-z0-9-]+)\/register$/);
+        if (evm) return A.originOk(request) ? EV.registerPost(request, env, ctx, evm[1]) : forbidden(); // open to visitors; CSRF checked inside when logged in
         if (!session) return forbidden();
         if (!A.originOk(request)) return forbidden();
         if (path === "/admin/preview") {
