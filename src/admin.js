@@ -11,6 +11,7 @@ import * as BG from "./badges.js";
 import { sendTemplate, siteUrl } from "./mail.js";
 import { workshopAdmin, workshopCsv } from "./workshop.js";
 import * as EV from "./events.js";
+import * as F from "./files.js";
 
 const back = (path, ok, err) => redirect(`${path}?${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
 const int = (v, d = 0) => { const n = parseInt(String(v), 10); return Number.isFinite(n) ? n : d; };
@@ -50,7 +51,7 @@ async function courseEditor(env, ctx, id) {
 <div class="grid g2"><div><label for="price">Price in naira (0 means free)</label><input id="price" type="number" name="price_ngn" min="0" max="10000000" value="${c.price_ngn}"></div><div><label for="cover">Cover image URL (optional)</label><input id="cover" type="text" name="cover" value="${esc(c.cover)}" placeholder="https://..."></div></div>
 <label for="summary">One-line summary</label><input id="summary" type="text" name="summary" value="${esc(c.summary)}" maxlength="300">
 <div class="split" style="margin-top:6px"><div><label for="md">Description (Markdown)</label><textarea id="md" name="description_md" class="md" style="min-height:240px">${esc(c.description_md)}</textarea></div><div><label>Preview</label><div class="preview prose" id="pv" style="min-height:240px"></div></div></div>
-<p style="margin-top:16px"><button class="btn" type="submit">Save</button></p></form>${curr}${id ? `<form method="post" action="/admin/courses/delete" data-confirm="Delete this course, its lessons and all progress permanently?" style="margin-top:40px">${csrf(ctx.session)}<input type="hidden" name="id" value="${id}"><button class="btn bad sm" type="submit">Delete course</button></form>` : ""}`);
+<p style="margin-top:16px"><button class="btn" type="submit">Save</button></p></form>${id ? `<h2 style="margin:36px 0 6px">Cover image</h2>${c.cover ? `<img src="${esc(c.cover)}" alt="" style="width:320px;aspect-ratio:16/9;object-fit:cover;border-radius:10px;border:1px solid #e6e0d6">` : `<p class="muted small">No cover yet. Catalogue cards show the course title instead.</p>`}${F.coverUpload(env, ctx, c)}${await F.courseFilesPanel(env, ctx, c)}` : ""}${curr}${id ? `<form method="post" action="/admin/courses/delete" data-confirm="Delete this course, its lessons and all progress permanently?" style="margin-top:40px">${csrf(ctx.session)}<input type="hidden" name="id" value="${id}"><button class="btn bad sm" type="submit">Delete course</button></form>` : ""}`);
   return render({ ...ctx, title: "Edit course | Academy", robots: "noindex", body, script: PREVIEW_JS });
 }
 
@@ -58,7 +59,7 @@ async function courseSave(env, ctx, f) {
   const id = int(f.get("id")), title = String(f.get("title") || "").trim().slice(0, 160), here = id ? `/admin/courses/${id}` : "/admin/courses/new";
   if (!title) return back(here, "", "Add a title first.");
   const cover = String(f.get("cover") || "").trim().slice(0, 500);
-  if (cover && !/^https:\/\//.test(cover)) return back(here, "", "Cover image must start with https://");
+  if (cover && !/^https:\/\//.test(cover) && !/^\/files\/\d+\/[^\s"'<>]+$/.test(cover)) return back(here, "", "Cover image must start with https:// or be an uploaded file.");
   let slug = slugify(String(f.get("slug") || "") || title) || "course";
   for (let i = 2; await env.DB.prepare("SELECT 1 FROM courses WHERE slug = ? AND id != ?").bind(slug, id).first(); i++) slug = slugify(`${slug.replace(/-\d+$/, "")}-${i}`);
   const level = ["Beginner", "Intermediate", "Advanced", "All levels"].includes(f.get("level")) ? f.get("level") : "Beginner";
@@ -83,9 +84,10 @@ async function lessonEditor(env, ctx, id) {
 <label for="title">Title</label><input id="title" type="text" name="title" value="${esc(l.title)}" maxlength="160" required>
 <div class="grid g3" style="gap:14px"><div><label for="mod">Module</label><select id="mod" name="module_id">${mods.map((m) => `<option value="${m.id}"${m.id === l.module_id ? " selected" : ""}>${esc(m.title)}</option>`).join("")}</select></div><div><label for="pos">Order in module</label><input id="pos" type="number" name="position" value="${l.position}"></div><div><label for="dur">Minutes</label><input id="dur" type="number" name="duration_min" min="0" max="600" value="${l.duration_min}"></div></div>
 <label for="video">Video link (YouTube, Vimeo, Cloudflare Stream, or a direct .mp4 link)</label><input id="video" type="text" name="video_url" value="${esc(l.video_url)}" placeholder="https://www.youtube.com/watch?v=..."><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" name="free_preview" value="1"${l.free_preview ? " checked" : ""} style="width:auto"> Free preview: anyone can open this lesson without enrolling</label>
-<div class="split" style="margin-top:6px"><div><label for="md">Lesson text (Markdown)</label><textarea id="md" name="body_md" class="md">${esc(l.body_md)}</textarea></div><div><label>Preview</label><div class="preview prose" id="pv"></div></div></div><p style="margin-top:16px"><button class="btn" type="submit">Save</button></p></form>
+<div class="split" style="margin-top:6px"><div><div class="row sb" style="margin:16px 0 5px"><label for="md" style="margin:0">Lesson text (Markdown)</label><div class="row">${F.imageButton(env, ctx, l)}</div></div><textarea id="md" name="body_md" class="md">${esc(l.body_md)}</textarea></div><div><label>Preview</label><div class="preview prose" id="pv"></div></div></div><p style="margin-top:16px"><button class="btn" type="submit">Save</button></p></form>
+${await F.lessonFilesPanel(env, ctx, l)}
 <form method="post" action="/admin/lessons/delete" data-confirm="Delete this lesson?" style="margin-top:32px">${csrf(ctx.session)}<input type="hidden" name="id" value="${l.id}"><input type="hidden" name="course_id" value="${l.course_id}"><button class="btn bad sm" type="submit">Delete lesson</button></form>`);
-  return render({ ...ctx, title: "Edit lesson | Academy", robots: "noindex", body, script: PREVIEW_JS });
+  return render({ ...ctx, title: "Edit lesson | Academy", robots: "noindex", body, script: PREVIEW_JS + F.IMAGE_INSERT_JS });
 }
 
 async function studentsPage(env, ctx) {
@@ -152,6 +154,8 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
     }
     if (path === "/admin/events/save") return EV.adminEventSave(env, ctx, f);
     if (path === "/admin/events/delete") return EV.adminEventDelete(env, ctx, f);
+    if (path === "/admin/files/upload") return F.upload(request, env, ctx, f);
+    if (path === "/admin/files/update") return F.update(env, ctx, f);
     if (path === "/admin/modules/checkpoint") return L.moduleCheckpointSave(env, ctx, f);
     if (path === "/admin/reviews/save") return L.reviewSave(env, ctx, f);
     if (path === "/admin/badges/award") return BG.adminBadgeAward(env, ctx, f);

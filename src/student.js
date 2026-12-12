@@ -9,6 +9,7 @@ import { linkedinButtons } from "./linkedin.js";
 import { sendTemplate, siteUrl, later, mailMode } from "./mail.js";
 import { checkBadges, badgeNote, dashboardShelf } from "./badges.js";
 import { activityCard } from "./activities.js";
+import { lessonDownloads, courseResources } from "./files.js";
 
 const isStaff = (s) => !!s && (s.user.role === "admin" || s.user.role === "instructor");
 const safeNext = (n) => (typeof n === "string" && /^\/[^/\\]/.test(n) ? n : "/dashboard");
@@ -53,7 +54,7 @@ export async function coursePage(env, ctx, slug) {
   const cert = has && ctx.session ? await certificateFor(env, ctx.session.user, c) : null;
   if (cert) cta = `<a class="btn" href="/certificates/${esc(cert.code)}">View your certificate</a><p style="margin-top:10px">${linkedinButtons(env, { ...cert, course_title: c.title }, { compact: true })}</p><p style="margin-top:10px"><a class="small" href="/learn/${esc(c.slug)}/${(all[0] || {}).id}">Review the lessons</a></p>`;
   const body = `<section class="hero"><div class="wrap"><span class="eyebrow" style="color:var(--red-hi)">${esc(c.level)}${c.status !== "published" ? " &middot; DRAFT (staff only)" : ""}</span><h1>${esc(c.title)}</h1><p>${esc(c.summary)}</p></div></section>
-<section class="section"><div class="wrap split"><div><div class="prose">${renderMarkdown(c.description_md)}</div><h2 style="margin:36px 0 12px">Curriculum</h2>${syll || '<p class="muted">Lessons are being added.</p>'}</div>
+<section class="section"><div class="wrap split"><div><div class="prose">${renderMarkdown(c.description_md)}</div><h2 style="margin:36px 0 12px">Curriculum</h2>${syll || '<p class="muted">Lessons are being added.</p>'}${await courseResources(env, c.id, has)}</div>
 <aside class="card" style="position:sticky;top:84px">${courseCover(c)}${has && all.length ? `<div class="bar" style="margin-bottom:6px"><i style="width:${pct}%"></i></div><p class="small muted" style="margin-bottom:14px">${pct}% complete</p>` : ""}${cta}<p class="small muted" style="margin-top:14px">${all.length} lesson${all.length === 1 ? "" : "s"} &middot; ${esc(c.level)}</p></aside></div></section>`;
   return render({ ...ctx, title: `${c.title} | Zionstand Academy`, desc: c.summary, body, robots: c.status === "published" ? "" : "noindex", formHosts: payFormHosts(env) });
 }
@@ -95,7 +96,7 @@ export async function lessonPage(env, ctx, slug, lessonId) {
   const complete = has && ctx.session
     ? `<form method="post" action="/learn/${esc(slug)}/${lesson.id}/complete" style="display:inline">${csrf(ctx.session)}<button class="btn ${isDone ? "sec" : ""}" type="submit">${isDone ? "Completed. Undo" : "Mark complete"}</button></form>`
     : `<a class="btn" href="/courses/${esc(slug)}">Enrol to track progress</a>`;
-  const body = `<section class="section"><div class="wrap"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><div class="lesson-layout" style="margin-top:14px"><nav class="syll" aria-label="Course lessons"><details open class="syll-d"><summary>Course lessons</summary>${side}</details></nav><article><h1 style="font-size:clamp(1.6rem,3.4vw,2.4rem);margin-bottom:18px">${esc(lesson.title)}</h1>${videoEmbed(lesson.video_url)}${mod && mod.lessons[0]?.id === lesson.id ? activityCard(slug, curr.indexOf(mod) + 1) : ""}<div class="prose">${renderMarkdown(lesson.body_md)}</div><div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #e6e0d6"><div>${prev && (has || prev.free_preview) ? `<a class="btn sec sm" href="/learn/${esc(slug)}/${prev.id}">&larr; Previous</a>` : ""}</div><div class="row">${complete}${toCheckpoint ? `<a class="btn sm" href="/learn/${esc(slug)}/m/${mod.id}">Module checkpoint &rarr;</a>` : next && (has || next.free_preview) ? `<a class="btn sm" href="/learn/${esc(slug)}/${next.id}">Next &rarr;</a>` : ""}</div></div></article></div></div></section>`;
+  const body = `<section class="section"><div class="wrap"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><div class="lesson-layout" style="margin-top:14px"><nav class="syll" aria-label="Course lessons"><details open class="syll-d"><summary>Course lessons</summary>${side}</details></nav><article><h1 style="font-size:clamp(1.6rem,3.4vw,2.4rem);margin-bottom:18px">${esc(lesson.title)}</h1>${videoEmbed(lesson.video_url)}${mod && mod.lessons[0]?.id === lesson.id ? activityCard(slug, curr.indexOf(mod) + 1) : ""}<div class="prose">${renderMarkdown(lesson.body_md)}</div>${await lessonDownloads(env, lesson.id, has)}<div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #e6e0d6"><div>${prev && (has || prev.free_preview) ? `<a class="btn sec sm" href="/learn/${esc(slug)}/${prev.id}">&larr; Previous</a>` : ""}</div><div class="row">${complete}${toCheckpoint ? `<a class="btn sm" href="/learn/${esc(slug)}/m/${mod.id}">Module checkpoint &rarr;</a>` : next && (has || next.free_preview) ? `<a class="btn sm" href="/learn/${esc(slug)}/${next.id}">Next &rarr;</a>` : ""}</div></div></article></div></div></section>`;
   return render({ ...ctx, title: `${lesson.title} | ${c.title}`, body, desc: c.summary });
 }
 

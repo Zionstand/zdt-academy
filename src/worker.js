@@ -14,6 +14,7 @@ import { isLegal, legalPage } from "./legal.js";
 import { activityPage } from "./activities.js";
 import * as W from "./workshop.js";
 import * as EV from "./events.js";
+import * as F from "./files.js";
 import { render } from "./ui.js";
 import { esc } from "../shared/html.js";
 
@@ -41,6 +42,8 @@ export default {
         if (path === "/events") return EV.eventsPage(env, ctx, url);
         if (path === "/sitemap.xml") return LP.sitemap(env, url.origin);
         if (isLegal(path)) return legalPage(ctx, path);
+        const fm = path.match(/^\/files\/(\d+)\/[^/]+$/);
+        if (fm) return F.serveFile(env, ctx, Number(fm[1]));
         if (path.startsWith("/activities/")) return activityPage(path.slice(12)) || S.notFound(ctx);
         let m;
         if ((m = path.match(/^\/courses\/([a-z0-9-]+)$/))) return S.coursePage(env, ctx, m[1]);
