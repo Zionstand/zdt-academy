@@ -12,6 +12,8 @@ The academy sends these emails. Admins can change the wording, turn any of them 
 | Assignment reviewed | Instructor passes or sends back an assignment | No |
 | Course completed | Certificate issued | No |
 | Password reset | Learner uses "Forgot your password?" | No |
+| Workshop registration | Someone registers on /workshop (confirmation with calendar button) | No |
+| New workshop sign-up | Same moment, to the team inbox: `WORKSHOP_NOTIFY_TO` (comma list) or else `MAIL_REPLY_TO` | No |
 | Message to learners | Admin sends it from Admin > Emails (max 500 per send) | Yes |
 
 Every email is written to `email_log`. A dedupe key stops the same event sending twice.

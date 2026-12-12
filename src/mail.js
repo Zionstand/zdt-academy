@@ -86,6 +86,20 @@ export const TEMPLATES = {
     body: "Hi {{first_name}},\n\nYou are registered for **{{event}}**.\n\n**When:** {{when}}\n\n**Where:** {{where}}\n\nThe button below takes you straight to the session at start time. Save this email, and add the event to your calendar from the event page so you get a reminder.\n\nSee you there.",
     vars: ["first_name", "name", "event", "when", "where", "link"],
   },
+  workshop_registered: {
+    label: "Workshop registration", when: "When someone registers for the free workshop on /workshop.", kind: "account",
+    subject: "You are in: {{event}}",
+    cta: "Add to my calendar",
+    body: "Hi {{first_name}},\n\nYour free seat is saved for **{{event}}**.\n\n**When:** {{when}}\n\n**Where:** Online on Zoom. {{join}}\n\n**Bring:** one real task from your week, and a free AI assistant on your phone or laptop (ChatGPT, Claude, Gemini or Meta AI).\n\nPress the button below to add it to your calendar, with reminders a day before and an hour before.\n\nWant a head start? The free course AI Literacy in 7 Days is open now at academy.zionstand.com.\n\nSee you there,\nDavid and Tobi, Zionstand Academy",
+    vars: ["first_name", "name", "event", "when", "join", "link"],
+  },
+  workshop_admin_alert: {
+    label: "New workshop sign-up (to the team)", when: "To the team inbox (WORKSHOP_NOTIFY_TO, else MAIL_REPLY_TO) each time someone registers for the workshop.", kind: "account",
+    subject: "New workshop sign-up: {{reg_name}} ({{total}} so far)",
+    cta: "Open the list",
+    body: "New registration for **{{event}}**.\n\n**Name:** {{reg_name}}\n\n**Email:** {{reg_email}}\n\n**WhatsApp:** {{phone}}\n\n**Role:** {{role}}\n\n**Task:** {{task}}\n\n**Came from:** {{source}}\n\nTotal registered so far: **{{total}}**.",
+    vars: ["event", "reg_name", "reg_email", "phone", "role", "task", "source", "total", "link"],
+  },
   announcement: {
     label: "Message to learners", when: "Sent by an admin from the Emails page. The subject and text are written each time.", kind: "reminder",
     subject: "{{subject}}", cta: "", body: "{{message}}", vars: ["first_name", "name", "course"], fixed: true,
