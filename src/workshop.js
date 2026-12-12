@@ -112,7 +112,7 @@ export function workshopPage(env, ctx, url, vals = {}, err = "", status = 200) {
 <ul class="ticks"><li>Employees, managers and civil servants who write, report and plan every week</li><li>Business owners who want to do more with a small team</li><li>Students and graduates getting ready for work</li></ul>
 <h3 style="margin:22px 0 6px">What to bring</h3><p class="muted">One real task from your week, and a free AI assistant on your phone or laptop: ChatGPT, Claude, Gemini or Meta AI.</p>
 <h3 style="margin:22px 0 6px">Your hosts</h3><p class="muted">David leads Zionstand, a digital transformation company serving organisations on four continents. Co-hosted by Tobi.</p>
-<h3 style="margin:22px 0 6px">After the workshop</h3><p class="muted">Enrol free in AI Literacy in 7 Days. Finish it by 24 January and get the AI Starter Guide free.</p>
+<h3 style="margin:22px 0 6px">After the workshop</h3><p class="muted">Enrol free in <a href="/courses/ai-literacy-in-7-days">AI Literacy in 7 Days</a> (you can start today). Finish it by 24 January and get the AI Starter Guide free.</p>
 </div><div>${formHtml(vals, err, src)}</div></div></section>`;
   return page(ctx, hero + learn + stand + reg, status);
 }
