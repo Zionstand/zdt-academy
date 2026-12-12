@@ -9,11 +9,12 @@ import * as L from "./learning.js";
 import * as E from "./emailadmin.js";
 import * as BG from "./badges.js";
 import { sendTemplate, siteUrl } from "./mail.js";
+import { workshopAdmin, workshopCsv } from "./workshop.js";
 
 const back = (path, ok, err) => redirect(`${path}?${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
 const int = (v, d = 0) => { const n = parseInt(String(v), 10); return Number.isFinite(n) ? n : d; };
 const wrap = (inner) => `<section class="section"><div class="wrap">${inner}</div></section>`;
-const subnav = (path) => `<div class="row" style="margin-bottom:22px">${[["/admin/", "Overview"], ["/admin/courses", "Courses"], ["/admin/progress", "Progress"], ["/admin/reviews", "Reviews"], ["/admin/students", "Students"], ["/admin/orders", "Orders"], ["/admin/badges", "Badges"], ["/admin/emails", "Emails"], ["/admin/team", "Team"]].map(([h, l]) => `<a class="btn ${path === h || (h !== "/admin/" && path.startsWith(h)) ? "" : "sec"} sm" href="${h}">${l}</a>`).join("")}</div>`;
+const subnav = (path) => `<div class="row" style="margin-bottom:22px">${[["/admin/", "Overview"], ["/admin/courses", "Courses"], ["/admin/progress", "Progress"], ["/admin/reviews", "Reviews"], ["/admin/students", "Students"], ["/admin/orders", "Orders"], ["/admin/workshop", "Workshop"], ["/admin/badges", "Badges"], ["/admin/emails", "Emails"], ["/admin/team", "Team"]].map(([h, l]) => `<a class="btn ${path === h || (h !== "/admin/" && path.startsWith(h)) ? "" : "sec"} sm" href="${h}">${l}</a>`).join("")}</div>`;
 
 const PREVIEW_JS = `(function(){var f=document.querySelector('form[data-csrf]'),csrf=f.dataset.csrf,md=document.getElementById('md'),pv=document.getElementById('pv'),t;function go(){clearTimeout(t);t=setTimeout(function(){fetch('/admin/preview',{method:'POST',headers:{'content-type':'application/json','x-csrf':csrf},body:JSON.stringify({md:md.value})}).then(function(r){return r.json()}).then(function(d){pv.innerHTML=d.html}).catch(function(){})},300)}md.addEventListener('input',go);go()})();`;
 
@@ -181,6 +182,8 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
   if (path === "/admin/progress") return L.progressIndex(env, ctx, subnav);
   if (path === "/admin/reviews") return L.reviewQueue(env, ctx, subnav, url);
   if (path === "/admin/students") return studentsPage(env, ctx);
+  if (path === "/admin/workshop") return workshopAdmin(env, ctx, subnav);
+  if (path === "/admin/workshop.csv") return workshopCsv(env);
   if (path === "/admin/orders") return adminOrders(env, ctx, subnav(ctx.path));
   if (path === "/admin/team") return role === "admin" ? teamPage(env, ctx, url) : notFound(ctx);
   if (path === "/admin/badges") return BG.adminBadges(env, ctx, subnav, url);

@@ -18,7 +18,7 @@ export const LAUNCH = {
   workshop: {
     date: "2027-01-16", // hidden after this day
     label: "Saturday 16 January 2027, 11:00 to 12:30 WAT",
-    url: "https://zionstand.com/workshop/?src=academy",
+    url: "/workshop?src=academy",
   },
   support: "info@zionstand.com",
 };
@@ -170,7 +170,7 @@ export async function courses(env, ctx) {
 
 export async function sitemap(env, origin) {
   const live = await published(env);
-  const urls = ["/", "/courses", ...live.map((c) => `/courses/${c.slug}`), "/terms", "/privacy", "/refunds"];
+  const urls = ["/", "/courses", "/workshop", ...live.map((c) => `/courses/${c.slug}`), "/terms", "/privacy", "/refunds"];
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${esc(origin + u)}</loc></url>`).join("")}</urlset>`;
   return new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" } });
 }
