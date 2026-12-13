@@ -124,8 +124,12 @@ export async function badgesPage(env, ctx) {
 export async function profilePost(env, ctx, f) {
   const on = f.get("public") ? 1 : 0;
   const u = await env.DB.prepare("SELECT profile_code FROM users WHERE id = ?").bind(ctx.session.user.id).first();
-  const code = (u && u.profile_code) || randomToken(9).replace(/[^A-Za-z0-9]/g, "").slice(0, 10).toLowerCase();
-  await env.DB.prepare("UPDATE users SET profile_public = ?, profile_code = ? WHERE id = ?").bind(on, code, ctx.session.user.id).run();
+  // Codes are random; the unique index (migration 0009) turns a rare clash into an error, so try a fresh one.
+  for (let i = 0; ; i++) {
+    const code = (u && u.profile_code) || randomToken(9).replace(/[^A-Za-z0-9]/g, "").slice(0, 10).toLowerCase();
+    try { await env.DB.prepare("UPDATE users SET profile_public = ?, profile_code = ? WHERE id = ?").bind(on, code, ctx.session.user.id).run(); break; }
+    catch (e) { if (i >= 4 || (u && u.profile_code) || !/UNIQUE/i.test(String(e?.message))) throw e; }
+  }
   return back("/badges", on ? "Your public profile is on." : "Your public profile is off.");
 }
 
