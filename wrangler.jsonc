@@ -17,7 +17,11 @@
     // Replies to academy emails go to a real, monitored inbox.
     "MAIL_REPLY_TO": "info@zionstand.com",
     // New workshop sign-up alerts go here (comma-separated for more than one).
-    "WORKSHOP_NOTIFY_TO": "admin@zionstand.com"
+    "WORKSHOP_NOTIFY_TO": "admin@zionstand.com",
+    // Resend free plan: 100 emails a UTC day, 3,000 a month. Reminders and admin messages stop before the cap,
+    // keeping MAIL_DAILY_RESERVE for sign-ups, receipts and resets. On a paid plan set MAIL_DAILY_CAP to "0" (no cap).
+    "MAIL_DAILY_CAP": "100",
+    "MAIL_DAILY_RESERVE": "30"
   },
   // Email: uncomment once zionstand.com is onboarded in Cloudflare Email Service (see EMAIL.md).
   // Without it (and without a RESEND_API_KEY secret) the academy logs emails as skipped and sends nothing.

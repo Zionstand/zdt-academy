@@ -252,6 +252,21 @@ export async function sendTemplate(env, key, user, vars = {}, opts = {}) {
   }
 }
 
+// Daily sending cap (Resend free plan: 100 a UTC day). MAIL_DAILY_CAP unset or 0 = no cap.
+// Bulk sends (cron reminders, admin messages) only use what is left after MAIL_DAILY_RESERVE,
+// which stays free for account emails such as welcomes, receipts, password resets and workshop sign-ups.
+export const dailyCap = (env) => Math.max(0, parseInt(env.MAIL_DAILY_CAP || "0", 10) || 0);
+export async function sentToday(env) {
+  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM email_log WHERE status = 'sent' AND created_at >= date('now')").first();
+  return r ? r.n : 0;
+}
+export async function bulkBudget(env) {
+  const cap = dailyCap(env);
+  if (!cap) return 2000;
+  const reserve = Math.max(0, parseInt(env.MAIL_DAILY_RESERVE || "30", 10) || 0);
+  return Math.max(0, cap - reserve - (await sentToday(env)));
+}
+
 // Run work after the response when the platform allows it.
 export const later = (ctx, p) => { if (ctx && ctx.wait) ctx.wait(p); else return p; };
 
@@ -273,7 +288,7 @@ export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}
   const recent = new Set((await env.DB.prepare("SELECT DISTINCT user_id FROM email_log WHERE template IN ('next_lesson','comeback','ai7_reminder','ai7_finish_by','ai7_midway') AND status = 'sent' AND created_at > datetime('now', '-20 hours')").all()).results.map((r) => r.user_id));
   let sent = 0, checked = 0, fails = 0;
   for (const r of results) {
-    if (sent >= limit) break;
+    if (sent >= limit) break; // daily cap reached: the rest wait for tomorrow (dedupe keys are per lesson, so nothing is lost)
     if (fails >= 3) break; // the provider is refusing (for example a daily limit): stop, tomorrow's run retries
     if (recent.has(r.user_id)) continue;
     const last = Math.max(...[r.enrolled_at, r.last_lesson, r.last_quiz, r.last_sub].map(parseUtc).filter(Number.isFinite));

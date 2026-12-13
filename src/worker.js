@@ -116,8 +116,14 @@ export default {
   async scheduled(event, env, exec) {
     if (!env.DB) return;
     // The finish-by email runs first so a learner who gets it is not also sent a lesson reminder the same morning.
-    exec.waitUntil(N.finishByPass(env).then((r) => console.log("finish-by", JSON.stringify(r))).catch((e) => console.error("finish-by failed", e?.stack || e?.message))
-      .then(() => M.dailyReminders(env)).then((r) => console.log("daily reminders", JSON.stringify(r))).catch((e) => console.error("daily reminders failed", e?.stack || e?.message)));
+    // Both share the day's bulk budget (MAIL_DAILY_CAP minus MAIL_DAILY_RESERVE minus what already went today).
+    exec.waitUntil((async () => {
+      let budget = await M.bulkBudget(env);
+      try { const r = await N.finishByPass(env, { limit: budget }); budget -= r.sent || 0; console.log("finish-by", JSON.stringify({ ...r, budget_left: budget })); }
+      catch (e) { console.error("finish-by failed", e?.stack || e?.message); }
+      try { const r = await M.dailyReminders(env, { limit: Math.max(0, budget) }); console.log("daily reminders", JSON.stringify(r)); }
+      catch (e) { console.error("daily reminders failed", e?.stack || e?.message); }
+    })());
   },
 };
 
