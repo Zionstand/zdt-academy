@@ -42,7 +42,7 @@ async function orderedLessons(env, courseId) {
 
 function deadlineLine(env, now = Date.now()) {
   const p = plan(env);
-  return beforeDeadline(env, now) ? `Finish by ${prettyDate(p.finishBy)} and the **AI Starter Guide for Nigerian Professionals** (PDF) is yours free.` : "";
+  return beforeDeadline(env, now) ? `Finish by ${prettyDate(p.finishBy)} and the **AI Starter Guide for Working Professionals** (PDF) is yours free.` : "";
 }
 
 // ---------- 1. welcome with the 7-day plan ----------
@@ -81,7 +81,7 @@ export async function sendPlanComplete(env, user, course, cert) {
   const next = await env.DB.prepare("SELECT slug, title, status FROM courses WHERE slug = ?").bind(p.nextSlug).first();
   const nextLink = next && next.status === "published" ? `${base}/courses/${next.slug}` : `${base}/courses`;
   const guide = guideEarned(env, cert.issued_at)
-    ? `You finished by ${prettyDate(p.finishBy)}, so your free copy of the **AI Starter Guide for Nigerian Professionals** is ready: [download the guide](${base}${GUIDE_PATH}). Sign in with this email to open it.`
+    ? `You finished by ${prettyDate(p.finishBy)}, so your free copy of the **AI Starter Guide for Working Professionals** is ready: [download the guide](${base}${GUIDE_PATH}). Sign in with this email to open it.`
     : "";
   return sendTemplate(env, "ai7_complete", user, {
     course: course.title, code: cert.code, link: `${base}/certificates/${cert.code}`,
@@ -144,7 +144,7 @@ export async function guideDownload(env, ctx) {
   if (!obj) return page(`<h1 style="font-size:1.5rem">Your guide is almost ready</h1><p class="muted" style="margin-top:8px">We are uploading the file. Please try this link again later today, or reply to your completion email and we will send it to you.</p>`, 503);
   if (!staff) ctx.wait(audit(env, u.id, "guide_downloaded", p.slug).catch(() => {}));
   return new Response(obj.body, { headers: {
-    "content-type": "application/pdf", "content-disposition": "inline; filename=\"AI-Starter-Guide-for-Nigerian-Professionals.pdf\"",
+    "content-type": "application/pdf", "content-disposition": "inline; filename=\"AI-Starter-Guide-for-Working-Professionals.pdf\"",
     "x-content-type-options": "nosniff", "cache-control": "private, no-store",
   } });
 }

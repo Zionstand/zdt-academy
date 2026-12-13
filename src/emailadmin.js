@@ -12,8 +12,8 @@ const MODE = { cloudflare: "Cloudflare Email Service", resend: "Resend", off: "N
 const sampleVars = (env) => ({ course: "AI Literacy in 7 Days", lesson: "The STAND prompt method", minutes: 10, percent: 29, done: 2, total: 7, module: "Day 3: Asking well", result: "Passed", feedback: "Feedback from your instructor:\n\nClear and specific. Next time, add the deadline to the Needs part.", code: "ZA-SAMPLE1234", amount: "₦15,000", reference: "ZA-1234-ABCD", link: `${siteUrl(env)}/`, subject: "A note from Zionstand Academy", message: "Your message appears here.",
   day: 3, left: 4, todo: "4 lessons plus the quizzes and short tasks", finish_by: "Sunday 24 January", free_until: "31 January",
   plan: ["AI in plain language", "Your first conversation with AI", "The STAND prompt method", "When AI gets it wrong", "Protecting your data", "Ten everyday tasks AI does well", "Building the habit"].map((t, i) => `${i + 1}. **Day ${i + 1}:** ${t} (about 10 minutes)`).join("\n"),
-  deadline_line: "Finish by Sunday 24 January and the **AI Starter Guide for Nigerian Professionals** (PDF) is yours free.",
-  guide: `You finished by Sunday 24 January, so your free copy of the **AI Starter Guide for Nigerian Professionals** is ready: [download the guide](${siteUrl(env)}/rewards/starter-guide). Sign in with this email to open it.`,
+  deadline_line: "Finish by Sunday 24 January and the **AI Starter Guide for Working Professionals** (PDF) is yours free.",
+  guide: `You finished by Sunday 24 January, so your free copy of the **AI Starter Guide for Working Professionals** is ready: [download the guide](${siteUrl(env)}/rewards/starter-guide). Sign in with this email to open it.`,
   next_course: "AI for Everyday Work", next_link: `${siteUrl(env)}/courses` });
 
 export async function emailsPage(env, ctx, subnav) {
