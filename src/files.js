@@ -29,12 +29,30 @@ const typeTag = (f) => (ext(f.name) || "file").toUpperCase();
 // Only same-site paths: "/admin/..." yes, "//evil.example" or "https://..." no.
 const safeBack = (v) => { const b = String(v || ""); return /^\/(?![\/\\])[^\s]*$/.test(b) ? b : "/admin/courses"; };
 // First bytes of each allowed image and PDF, so a renamed file of another type is refused.
-const MAGIC = { png: [[0x89, 0x50, 0x4e, 0x47]], jpg: [[0xff, 0xd8, 0xff]], jpeg: [[0xff, 0xd8, 0xff]], gif: [[0x47, 0x49, 0x46, 0x38]], webp: [[0x52, 0x49, 0x46, 0x46]], pdf: [[0x25, 0x50, 0x44, 0x46, 0x2d]] };
+// Text types (csv, txt, md) have no signature and are served as plain text with nosniff.
+const ZIP = [[0x50, 0x4b, 0x03, 0x04], [0x50, 0x4b, 0x05, 0x06]], OLE = [[0xd0, 0xcf, 0x11, 0xe0]];
+const MAGIC = {
+  png: [[0x89, 0x50, 0x4e, 0x47]], jpg: [[0xff, 0xd8, 0xff]], jpeg: [[0xff, 0xd8, 0xff]], gif: [[0x47, 0x49, 0x46, 0x38]], webp: [[0x52, 0x49, 0x46, 0x46]],
+  pdf: [[0x25, 0x50, 0x44, 0x46, 0x2d]], zip: ZIP, docx: ZIP, xlsx: ZIP, pptx: ZIP, doc: OLE, xls: OLE, ppt: OLE,
+  mp3: [[0x49, 0x44, 0x33], [0xff, 0xfb], [0xff, 0xf3], [0xff, 0xf2], [0xff, 0xfa], [0xff, 0xe3]],
+};
 async function magicOk(file, e) {
   const sigs = MAGIC[e];
   if (!sigs) return true;
-  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  if (e === "webp" && String.fromCharCode(...head.slice(8, 12)) !== "WEBP") return false;
   return sigs.some((sig) => sig.every((b, i) => head[i] === b));
+}
+
+// "bytes=0-1023", "bytes=500-" or "bytes=-200" against a known size. Null = serve the whole file.
+function parseRange(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(header || "").trim());
+  if (!m || !size || (m[1] === "" && m[2] === "")) return null;
+  let start, end;
+  if (m[1] === "") { const n = Math.min(Number(m[2]), size); start = size - n; end = size - 1; }
+  else { start = Number(m[1]); end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1); }
+  if (start > end || start >= size) return { bad: true };
+  return { offset: start, length: end - start + 1 };
 }
 
 // Remove the R2 objects of every file under a course, module or lesson. Call before the D1 delete,
@@ -47,7 +65,7 @@ export async function purgeFiles(env, where, id) {
 }
 
 // ---------- serving ----------
-export async function serveFile(env, ctx, id) {
+export async function serveFile(env, ctx, id, request = null) {
   if (!storageReady(env)) return new Response("Not found", { status: 404 });
   const f = await env.DB.prepare("SELECT f.*, c.status AS course_status FROM files f LEFT JOIN courses c ON c.id = f.course_id WHERE f.id = ?").bind(id).first();
   if (!f) return new Response("Not found", { status: 404 });
@@ -59,19 +77,28 @@ export async function serveFile(env, ctx, id) {
     if (!ctx.session) return redirect(`/login?next=${encodeURIComponent(ctx.path)}`);
     if (!f.course_id || f.course_status !== "published" || !(await enrolled(env, ctx.session, f.course_id))) return new Response("This file is for learners on the course.", { status: 403, headers: { "content-type": "text/plain" } });
   }
-  const obj = await env.FILES.get(f.r2_key);
+  // Range requests (audio seeking on iOS Safari, resumed downloads) get 206 with just the asked-for bytes.
+  const size = Number(f.size) || 0;
+  const range = request ? parseRange(request.headers.get("range"), size) : null;
+  if (range && range.bad) return new Response("Range not satisfiable", { status: 416, headers: { "content-range": `bytes */${size}`, "x-content-type-options": "nosniff" } });
+  const obj = await env.FILES.get(f.r2_key, range ? { range: { offset: range.offset, length: range.length } } : undefined);
   if (!obj) return new Response("Not found", { status: 404 });
   if (f.kind === "download" && !staff) ctx.wait(env.DB.prepare("UPDATE files SET downloads = downloads + 1 WHERE id = ?").bind(f.id).run().catch(() => {}));
-  const inline = f.kind !== "download" || f.content_type === "application/pdf" || f.content_type.startsWith("image/");
+  const pdf = f.content_type === "application/pdf", audio = f.content_type.startsWith("audio/");
+  const inline = f.kind !== "download" || pdf || audio || f.content_type.startsWith("image/");
   const h = new Headers({
     "content-type": f.content_type,
-    "content-length": String(f.size || obj.size),
+    "content-length": String(range ? range.length : size || obj.size),
+    "accept-ranges": "bytes",
     "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${urlName(f.name)}`,
     "x-content-type-options": "nosniff",
-    "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
     "cache-control": open ? "public, max-age=31536000, immutable" : "private, no-store",
   });
-  return new Response(obj.body, { headers: h });
+  // A CSP sandbox stops Chrome and Edge from opening their built-in PDF viewer, so PDFs (checked by their first bytes
+  // at upload) go without it. Everything else keeps the locked-down policy.
+  if (!pdf) h.set("content-security-policy", "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox");
+  if (range) h.set("content-range", `bytes ${range.offset}-${range.offset + range.length - 1}/${size}`);
+  return new Response(request && request.method === "HEAD" ? null : obj.body, { status: range ? 206 : 200, headers: h });
 }
 
 // ---------- uploads (staff) ----------

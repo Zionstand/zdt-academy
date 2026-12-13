@@ -83,7 +83,7 @@ const app = {
         if (path === "/sitemap.xml") return LP.sitemap(env, url.origin);
         if (isLegal(path)) return legalPage(ctx, path);
         const fm = path.match(/^\/files\/(\d+)\/[^/]+$/);
-        if (fm) return F.serveFile(env, ctx, Number(fm[1]));
+        if (fm) return F.serveFile(env, ctx, Number(fm[1]), request);
         if (path.startsWith("/activities/")) return activityPage(path.slice(12)) || S.notFound(ctx);
         let m;
         if ((m = path.match(/^\/courses\/([a-z0-9-]+)$/))) return S.coursePage(env, ctx, m[1]);
