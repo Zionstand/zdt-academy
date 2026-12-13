@@ -68,9 +68,9 @@ export function parseCookies(request) {
 }
 
 export function sessionCookie(token, maxAge = SESSION_TTL) {
-  return `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
+  return `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 }
-export const clearCookie = () => `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
+export const clearCookie = () => `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 
 export async function createSession(db, userId) {
   const token = randomToken(32);
@@ -97,7 +97,7 @@ export async function destroySession(db, request) {
   if (token) await db.prepare("DELETE FROM sessions WHERE id = ?").bind(await sha256(token)).run();
 }
 
-// State-changing requests must come from our own origin (SameSite=Strict is the first line; this is the second).
+// State-changing requests must come from our own origin (SameSite=Lax blocks cross-site POSTs; this and the CSRF token are the second and third lines).
 export function originOk(request) {
   const url = new URL(request.url);
   const origin = request.headers.get("origin");
@@ -115,7 +115,10 @@ export function csrfOk(session, form) {
 // Sliding-window limiter backed by D1. Returns true when the caller is over the limit.
 export async function rateLimited(db, key, max = 8, windowSec = 900) {
   const now = Math.floor(Date.now() / 1000);
-  await db.prepare("DELETE FROM login_attempts WHERE at < ?").bind(now - windowSec).run();
+  // Only prune this key: limiters share the table with different windows (15 min logins, 1 hour sign-ups).
+  await db.prepare("DELETE FROM login_attempts WHERE key = ? AND at < ?").bind(key, now - windowSec).run();
+  // Rows older than a day belong to no window in use, so they can go for every key.
+  await db.prepare("DELETE FROM login_attempts WHERE at < ?").bind(now - 86400).run();
   const r = await db.prepare("SELECT COUNT(*) AS n FROM login_attempts WHERE key = ? AND at >= ?").bind(key, now - windowSec).first();
   return (r?.n || 0) >= max;
 }
