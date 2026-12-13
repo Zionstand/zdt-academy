@@ -89,10 +89,12 @@ export async function fulfil(env, reference, tx) {
     return { result: "mismatch", order: o };
   }
   // Atomic: grant access and mark paid together, only if the order is not already paid.
-  await env.DB.batch([
+  const res = await env.DB.batch([
     env.DB.prepare("INSERT INTO enrollments (user_id, course_id, source) SELECT user_id, course_id, 'paid' FROM orders WHERE reference = ? AND status != 'paid' ON CONFLICT(user_id, course_id) DO UPDATE SET source = 'paid'").bind(reference),
     env.DB.prepare("UPDATE orders SET status='paid', paid_at=datetime('now'), provider_id=?, note='' WHERE reference = ? AND status != 'paid'").bind(String(tx.id || ""), reference),
   ]);
+  // The callback and the webhook can arrive together. Only the one whose UPDATE changed the row logs and emails.
+  if (!res[1]?.meta?.changes) return { result: "already", order: { ...o, status: "paid" } };
   await audit(env, o.user_id, "payment_received", `${reference} ${o.amount_kobo / 100} NGN ${o.course_title}`);
   const u = await env.DB.prepare("SELECT u.id, u.email, u.name, c.slug FROM users u JOIN courses c ON c.id = ? WHERE u.id = ?").bind(o.course_id, o.user_id).first();
   if (u) await sendTemplate(env, "payment", u, { course: o.course_title, amount: ngn(Math.round(o.amount_kobo / 100)), reference, link: `${siteUrl(env)}/courses/${u.slug}` }, { dedupe: `payment:${reference}` });

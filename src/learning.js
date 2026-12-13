@@ -268,11 +268,15 @@ export async function reviewSave(env, ctx, f) {
   const feedback = String(f.get("feedback_md") || "").trim().slice(0, 10000);
   await env.DB.prepare("UPDATE submissions SET status = ?, feedback_md = ?, reviewed_at = datetime('now') WHERE id = ?").bind(status, feedback, id).run();
   await audit(env, ctx.session.user.id, "submission_reviewed", `${id}: ${status}`);
-  const s = await env.DB.prepare("SELECT s.module_id, u.id, u.email, u.name, m.title AS module_title, c.title AS course_title, c.slug FROM submissions s JOIN users u ON u.id = s.user_id JOIN modules m ON m.id = s.module_id JOIN courses c ON c.id = m.course_id WHERE s.id = ?").bind(id).first();
+  const s = await env.DB.prepare("SELECT s.module_id, u.id, u.email, u.name, m.title AS module_title, c.id AS course_id, c.title AS course_title, c.slug FROM submissions s JOIN users u ON u.id = s.user_id JOIN modules m ON m.id = s.module_id JOIN courses c ON c.id = m.course_id WHERE s.id = ?").bind(id).first();
   if (s) {
     const p = sendTemplate(env, "assignment_feedback", { id: s.id, email: s.email, name: s.name }, { course: s.course_title, module: s.module_title, result: status === "passed" ? "Passed" : "Needs a little more work", feedback: feedback ? `Feedback from your instructor:\n\n${feedback}` : "", link: `${siteUrl(env)}/learn/${s.slug}/m/${s.module_id}` });
     if (ctx.wait) ctx.wait(p); else await p;
-    if (status === "passed") await checkBadges(env, { id: s.id, email: s.email, name: s.name });
+    if (status === "passed") {
+      // Passing a piece of work that was sent back can be the last step: issue the certificate now.
+      await certificateFor(env, { id: s.id, email: s.email, name: s.name }, { id: s.course_id, title: s.course_title, slug: s.slug });
+      await checkBadges(env, { id: s.id, email: s.email, name: s.name });
+    }
   }
   return back(`/admin/reviews?status=${show}`, status === "passed" ? "Marked as passed." : "Sent back with your feedback.");
 }
