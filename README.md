@@ -20,7 +20,7 @@ Checkpoints and progress (migration `0003_learning.sql`):
 - **Completion and certificates.** A course is complete when every lesson is marked done, every quiz is passed and every assignment is submitted. The certificate is issued automatically and has a public verification page at `/certificates/ZA-XXXXXXXXXX`, printable to PDF.
 - **Admin.** **Progress** lists each course's learners, started and completed counts; open a course to see every learner's lessons, quiz scores, assignments, last activity and certificate, or download it as CSV. **Reviews** lists submitted assignments: mark passed, or send back with feedback (that holds the certificate until they resubmit).
 
-Not built yet: emailed password resets and verification (they need a sending key). Until then reset links are shared by an admin.
+Password resets are emailed (Forgot password) once email is set up (EMAIL.md). Admins can also create a one-time reset link for a learner. Email address verification is not built yet.
 
 ### Payments (Paystack)
 Paid courses use Paystack's hosted checkout (card, bank transfer, USSD) in naira. Until the key below is added, paid courses show "Request access" and admins grant access by hand.

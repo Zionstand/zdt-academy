@@ -139,6 +139,7 @@ const app = {
         if (path === "/logout") { await A.destroySession(env.DB, request); return redirect("/", 303, { "set-cookie": A.clearCookie() }); }
         if (path === "/account") return S.accountPost(env, ctx, f, request);
         if (path === "/account/emails") return S.emailPrefsPost(env, ctx, f);
+        if (path === "/account/name") return S.namePost(env, ctx, f);
         if (path === "/badges/profile") return B.profilePost(env, ctx, f);
         let m;
         if ((m = path.match(/^\/courses\/([a-z0-9-]+)\/enroll$/))) return S.enroll(env, ctx, m[1]);

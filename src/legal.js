@@ -68,7 +68,9 @@ This notice explains how ${OWNER} uses personal data in Zionstand Academy. We pr
 - **Account details:** your name, email address and a scrambled (hashed) version of your password. We never store your password itself.
 - **Learning records:** courses you enrol in, lessons completed, quiz answers and scores, assignments you submit, badges and certificates.
 - **Payment records:** the course, amount, date, status and Paystack reference for each payment. Paystack handles your card or bank details; we do not receive them.
+- **Event and workshop sign-ups:** your name, email address and, if you give them, your WhatsApp number, role, the task you want help with, where you heard about us, and when you agreed to be contacted.
 - **Email records:** which emails we sent you and whether they were delivered, and your reminder preference.
+- **Files staff upload:** lesson images, worksheets and other course resources. Learners do not upload files to us.
 - **Technical data:** your IP address for security and rate limiting, and a login cookie that keeps you signed in. We do not use advertising or tracking cookies in the Academy.
 
 ## Why we use it
@@ -83,10 +85,13 @@ This notice explains how ${OWNER} uses personal data in Zionstand Academy. We pr
 
 We use trusted service providers who process data for us under contract:
 
-- **Cloudflare** hosts the Academy and its database.
-- **Paystack** processes payments.
+- **Cloudflare** hosts the Academy, its database (D1) and course files (R2 storage), and may send our emails (Cloudflare Email Service).
 - **Resend** sends our emails.
+- **Paystack** processes payments.
 - **YouTube** (Google) plays lesson videos. Videos load in privacy-enhanced mode, and YouTube's own privacy policy applies when you play one.
+- **Zoom** runs our live workshops and online events. When you join, Zoom's own privacy policy applies.
+- **WhatsApp** (Meta): if you give us your WhatsApp number at sign-up, we may use it to send event reminders.
+- **Automation tools** (for example Make or Google Sheets): we may copy workshop sign-up details into these to organise reminders and follow-up.
 
 Some of these providers store data outside Nigeria. Where they do, we rely on the safeguards allowed under the NDPA, such as contractual protections. We do not sell your personal data.
 
