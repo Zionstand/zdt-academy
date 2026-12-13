@@ -25,8 +25,44 @@ const SAFE = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "
 const text = (body, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", ...SAFE } });
 const forbidden = () => text("Forbidden", 403);
 
-export default {
+// Flash messages ("Saved.", "Too many attempts") travel in a short-lived cookie, never in the URL, so nobody can
+// craft a link that shows their own text as an official banner. Handlers still redirect to "?ok=..." / "?err=...";
+// withFlash() moves that text into the cookie and strips it from the URL before the browser sees it.
+const FLASH = "__Host-flash";
+function readFlash(request) {
+  const raw = A.parseCookies(request)[FLASH];
+  if (!raw) return null;
+  try { const v = JSON.parse(decodeURIComponent(raw)); return v && (v.type === "ok" || v.type === "err") && typeof v.text === "string" ? { type: v.type, text: v.text.slice(0, 300) } : null; } catch { return null; }
+}
+function withFlash(request, res) {
+  if (!res || !res.headers) return res;
+  const hadFlash = !!A.parseCookies(request)[FLASH];
+  let cookie = "", newLoc = null;
+  const loc = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+  if (loc && loc.startsWith("/") && !loc.startsWith("//")) {
+    const u = new URL(loc, "https://x.invalid");
+    const ok = u.searchParams.get("ok"), err = u.searchParams.get("err");
+    if (ok || err) {
+      u.searchParams.delete("ok"); u.searchParams.delete("err");
+      newLoc = u.pathname + u.search + u.hash;
+      cookie = `${FLASH}=${encodeURIComponent(JSON.stringify({ type: ok ? "ok" : "err", text: String(ok || err).slice(0, 300) }))}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=60`;
+    }
+  }
+  // The page that showed the flash clears it, so a refresh does not show it again.
+  if (!cookie && hadFlash && request.method === "GET" && !loc) cookie = `${FLASH}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+  if (!cookie) return res;
+  const h = new Headers(res.headers);
+  if (newLoc) h.set("location", newLoc);
+  h.append("set-cookie", cookie);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
+
+const app = {
   async fetch(request, env, exec) {
+    return withFlash(request, await app.handle(request, env, exec));
+  },
+
+  async handle(request, env, exec) {
     if (!env.DB) return text("Academy is not configured.", 503);
     const url = new URL(request.url);
     const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, "") : "/";
@@ -34,7 +70,7 @@ export default {
     if (path === "/robots.txt") return new Response(ROBOTS, { headers: { "content-type": "text/plain", "cache-control": "public, max-age=3600" } });
     try {
       const session = await A.getSession(env.DB, request);
-      const flash = url.searchParams.get("ok") ? { type: "ok", text: url.searchParams.get("ok") } : url.searchParams.get("err") ? { type: "err", text: url.searchParams.get("err") } : null;
+      const flash = method === "GET" ? readFlash(request) : null;
       const ctx = { session, n: nonce(), path, flash, wait: (p) => exec?.waitUntil ? exec.waitUntil(p) : p };
       const needLogin = () => redirect(`/login?next=${encodeURIComponent(path + url.search)}`);
 
@@ -128,6 +164,7 @@ export default {
       .then(() => M.dailyReminders(env)).then((r) => console.log("daily reminders", JSON.stringify(r))).catch((e) => console.error("daily reminders failed", e?.stack || e?.message)));
   },
 };
+export default app;
 
 // Branded error page that needs no database, so it still works when D1 is the problem.
 function errorPage() {

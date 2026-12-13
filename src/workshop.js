@@ -144,6 +144,10 @@ export async function workshopPost(request, env, ctx, url) {
   if (!emailOk(vals.email)) return bad("Please enter a valid email address.");
   if (vals.phone && !/^\+?[0-9 ()-]{7,30}$/.test(vals.phone)) return bad("Please enter a WhatsApp number with digits only, like +234 803 000 0000, or leave it empty.");
   if (!vals.consent) return bad("Please tick the box so we can send you the joining link and reminders.");
+  // The same address can only trigger the emails a few times an hour, whatever connection it comes from.
+  const emKey = `wse:${vals.email}`;
+  if (await A.rateLimited(env.DB, emKey, 3, 3600)) return thanksPage(env, ctx, vals.name);
+  await A.recordFailure(env.DB, emKey);
   await ensureTable(env);
   const at = new Date().toISOString();
   await env.DB.prepare(
