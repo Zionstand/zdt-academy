@@ -55,7 +55,7 @@ export async function courseStatus(env, userId, courseId) {
     env.DB.prepare("SELECT m.id, m.title, m.pass_mark, m.assignment_md != '' AS has_assign, (SELECT COUNT(*) FROM quiz_questions q WHERE q.module_id = m.id) AS qn FROM modules m WHERE m.course_id = ? ORDER BY m.position, m.id").bind(courseId).all(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM lessons WHERE course_id = ?").bind(courseId).first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = ? AND l.course_id = ?").bind(userId, courseId).first(),
-    env.DB.prepare("SELECT a.module_id, MAX(a.score * 100 / a.total) AS best FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE a.user_id = ? AND m.course_id = ? AND a.total > 0 GROUP BY a.module_id").bind(userId, courseId).all(),
+    env.DB.prepare("SELECT a.module_id, MAX(CAST(ROUND(a.score * 100.0 / a.total) AS INTEGER)) AS best FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE a.user_id = ? AND m.course_id = ? AND a.total > 0 GROUP BY a.module_id").bind(userId, courseId).all(),
     env.DB.prepare("SELECT s.module_id, s.status FROM submissions s JOIN modules m ON m.id = s.module_id WHERE s.user_id = ? AND m.course_id = ?").bind(userId, courseId).all(),
   ]);
   const bestBy = new Map(best.results.map((r) => [r.module_id, r.best]));
@@ -152,6 +152,7 @@ export async function quizPost(env, ctx, slug, moduleId, f) {
   let score = 0;
   for (const q of qs) { const a = int(f.get(`q${q.id}`), -1); answers[q.id] = a; if (a === q.correct) score++; }
   await env.DB.prepare("INSERT INTO quiz_attempts (user_id, module_id, score, total, answers_json) VALUES (?, ?, ?, ?, ?)").bind(ctx.session.user.id, x.m.id, score, qs.length, JSON.stringify(answers)).run();
+  await certificateFor(env, ctx.session.user, x.c); // issue on the day the course is finished, not on a later visit
   const note = badgeNote(await checkBadges(env, ctx.session.user));
   return redirect(`/learn/${slug}/m/${x.m.id}?r=1${note ? `&ok=${encodeURIComponent(note)}` : ""}`);
 }
@@ -164,6 +165,7 @@ export async function assignmentPost(env, ctx, slug, moduleId, f) {
   if (!body && !link) return back(here, "", "Write an answer or add a link to your work.");
   if (link && !/^https:\/\/\S+$/.test(link)) return back(here, "", "The link must start with https://");
   await env.DB.prepare("INSERT INTO submissions (user_id, module_id, body_md, link) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, module_id) DO UPDATE SET body_md = excluded.body_md, link = excluded.link, status = CASE WHEN submissions.status = 'passed' THEN 'passed' ELSE 'submitted' END, updated_at = datetime('now')").bind(ctx.session.user.id, x.m.id, body, link).run();
+  await certificateFor(env, ctx.session.user, x.c);
   const note = badgeNote(await checkBadges(env, ctx.session.user));
   return back(here, `Assignment submitted.${note ? " " + note : ""}`);
 }

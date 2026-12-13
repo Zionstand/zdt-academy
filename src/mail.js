@@ -304,7 +304,7 @@ async function nextStep(env, userId, courseId, slug) {
   const l = results.find((x) => !x.done);
   if (l) return { ref: `l${l.id}`, title: l.title, minutes: l.duration_min || 10, percent, done: doneN, total, link: `${base}/learn/${slug}/${l.id}` };
   const m = await env.DB.prepare(`SELECT m.id, m.title FROM modules m WHERE m.course_id = ? AND (
-      (EXISTS (SELECT 1 FROM quiz_questions q WHERE q.module_id = m.id) AND COALESCE((SELECT MAX(a.score * 100 / a.total) FROM quiz_attempts a WHERE a.user_id = ? AND a.module_id = m.id AND a.total > 0), -1) < m.pass_mark)
+      (EXISTS (SELECT 1 FROM quiz_questions q WHERE q.module_id = m.id) AND COALESCE((SELECT MAX(CAST(ROUND(a.score * 100.0 / a.total) AS INTEGER)) FROM quiz_attempts a WHERE a.user_id = ? AND a.module_id = m.id AND a.total > 0), -1) < m.pass_mark)
       OR (m.assignment_md != '' AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.user_id = ? AND s.module_id = m.id AND s.status IN ('submitted','passed'))))
     ORDER BY m.position, m.id LIMIT 1`).bind(courseId, userId, userId).first();
   if (!m) return null;
