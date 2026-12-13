@@ -128,7 +128,7 @@ export const TEMPLATES = {
     label: "AI Literacy: finish-by reminder", when: "Once, at 8:00 Lagos time in the days before the finish-by date (from 20 to 24 January 2027), to everyone enrolled who has not finished.", kind: "reminder",
     subject: "{{first_name}}, finish by {{finish_by}} for your free guide",
     cta: "Continue the course",
-    body: "Hi {{first_name}},\n\nA quick heads-up: learners who finish **{{course}}** by **{{finish_by}}** get the **AI Starter Guide for Nigerian Professionals** (PDF) free, along with their certificate.\n\nYou have done {{done}} of {{total}} days. What is left: {{todo}}. At about 10 minutes a day you can still make it.\n\nYour progress is saved, so pick up exactly where you stopped.",
+    body: "Hi {{first_name}},\n\nA quick heads-up: learners who finish **{{course}}** by **{{finish_by}}** get the **AI Starter Guide for Working Professionals** (PDF) free, along with their certificate.\n\nYou have done {{done}} of {{total}} days. What is left: {{todo}}. At about 10 minutes a day you can still make it.\n\nYour progress is saved, so pick up exactly where you stopped.",
     vars: ["first_name", "name", "course", "done", "total", "left", "todo", "finish_by", "free_until", "link"],
   },
   ai7_complete: {
