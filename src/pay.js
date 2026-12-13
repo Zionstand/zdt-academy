@@ -100,7 +100,7 @@ export async function fulfil(env, reference, tx) {
 }
 
 // ---------- callback: where Paystack sends the buyer back ----------
-// The buyer arrives from another site, so the Strict login cookie is not sent here. We therefore
+// The buyer arrives from another site. The Lax login cookie is sent on this GET, but we do not rely on it:
 // verify with Paystack directly and answer with a page (not a redirect). The Continue link is a same-site click.
 export async function callback(env, ctx, url) {
   const ref = (url.searchParams.get("reference") || url.searchParams.get("trxref") || "").slice(0, 80);

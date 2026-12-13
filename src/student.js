@@ -110,6 +110,9 @@ export async function toggleComplete(env, ctx, slug, lessonId) {
   else await env.DB.prepare("INSERT OR IGNORE INTO progress (user_id, lesson_id) VALUES (?, ?)").bind(ctx.session.user.id, l.id).run();
   if (!done) {
     await later(ctx, afterLessonDone(env, ctx.session.user, l.course_id, slug).catch((e) => console.error("midway email", e?.message)));
+    // Issue the certificate now if this was the last thing left, so issued_at is the day the course was finished.
+    const course = await env.DB.prepare("SELECT id, slug, title FROM courses WHERE id = ?").bind(l.course_id).first();
+    if (course) await certificateFor(env, ctx.session.user, course);
     const note = badgeNote(await checkBadges(env, ctx.session.user));
     const q = note ? `?ok=${encodeURIComponent(note)}` : "";
     const { results } = await env.DB.prepare("SELECT l2.id FROM lessons l2 WHERE l2.course_id = ? ORDER BY (SELECT position FROM modules m WHERE m.id = l2.module_id), l2.position, l2.id").bind(l.course_id).all();

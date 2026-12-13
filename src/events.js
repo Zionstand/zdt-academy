@@ -116,6 +116,7 @@ export async function eventPage(env, ctx, slug, url, done = null) {
   const calLinks = `<p class="small" style="margin-top:12px"><a href="/events/${esc(e.slug)}.ics">Add to calendar (Apple, Outlook)</a> &middot; <a href="${esc(gcal)}" target="_blank" rel="noopener">Google Calendar</a></p>`;
   let box;
   if (e.status === "cancelled") box = `<p><b>This event has been cancelled.</b></p><p class="small muted" style="margin-top:6px">See <a href="/events">other events</a>.</p>`;
+  else if (mine && mine.hideJoin) box = `<p class="flash ok" style="margin:0 0 12px">Thank you. ${esc(mine.email)} is on the list.</p><p class="small muted">${e.join_url ? "Your join link is in the confirmation email. If you registered before, it is in the email we sent then." : "We will email the join details before the event."}</p>${calLinks}`;
   else if (mine) box = `<p class="flash ok" style="margin:0 0 12px">You are registered${mine.email ? ` as ${esc(mine.email)}` : ""}.</p>${e.join_url ? `<p class="small muted">Join link</p><p style="word-break:break-all"><a class="btn" href="${esc(e.join_url)}" target="_blank" rel="noopener">Join the session</a></p><p class="small muted" style="margin-top:6px">Keep this link to yourself. It is also in your confirmation email.</p>` : `<p class="small muted">We will email the join details before the event.</p>`}${calLinks}`;
   else if (over) box = `<p><b>This event has ended.</b></p><p class="small muted" style="margin-top:6px">See <a href="/events">upcoming events</a>.</p>`;
   else if (e.register_url) box = `<a class="btn" href="${esc(e.register_url)}">Register${e.price_ngn > 0 ? "" : " free"}</a>${calLinks}`;
@@ -163,6 +164,9 @@ export async function registerPost(request, env, ctx, slug) {
     if (!ctx.session) await A.recordFailure(env.DB, key);
     later(ctx, sendTemplate(env, "event_registered", { id: ctx.session?.user.id || null, name, email }, { event: e.title, when: whenText(e), where: e.location, link: e.join_url || `${siteUrl(env)}/events/${e.slug}` }, { dedupe: `event:${e.id}:${email}` }));
   }
+  // Signed in: the address is theirs, so show the join link. Not signed in: anyone can type any address, so the
+  // join link goes only to the inbox, and the reply is the same whether or not the address was already registered.
+  if (!ctx.session) return eventPage(env, { ...ctx, flash: { type: "ok", text: "You are registered. Check your email for the confirmation." } }, slug, url, { name, email, hideJoin: true });
   const row = existing || { name, email };
   return eventPage(env, { ...ctx, flash: { type: "ok", text: existing ? "You were already registered." : "You are registered. A confirmation email is on its way." } }, slug, url, row);
 }

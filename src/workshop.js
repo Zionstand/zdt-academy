@@ -3,6 +3,7 @@
 // Registrations live in the academy D1 (table workshop_registrations). The table is created on first use,
 // so the page works even before migration 0008 is applied by hand.
 import { esc } from "../shared/html.js";
+import * as A from "../shared/auth.js";
 import { render } from "./ui.js";
 import { sendTemplate, siteUrl } from "./mail.js";
 
@@ -118,12 +119,13 @@ export function workshopPage(env, ctx, url, vals = {}, err = "", status = 200) {
   return page(ctx, hero + learn + stand + reg, status);
 }
 
+// The thank-you page never shows the Zoom link: anyone can submit any address, so the link goes only to the inbox.
 function thanksPage(env, ctx, name) {
   const join = joinUrl(env);
   return page(ctx, `<section class="section"><div class="wrap wsdone"><span class="eyebrow">You are in</span><h1 style="margin-top:10px">See you on Saturday 16 January, ${esc(name)}.</h1>
 <p class="muted" style="margin-top:14px">${esc(EVENT.when)}, online on Zoom. Add it to your calendar now so you get a reminder a day before and an hour before.</p>
-<div class="row"><a class="btn" href="/workshop/calendar.ics">Add to my calendar</a>${join ? `<a class="btn sec" href="${esc(join)}" rel="noopener">Zoom joining link</a>` : ""}</div>
-<p class="muted small" style="margin-top:16px">${join ? "Keep this link. It is also in the calendar invite." : "We will send your Zoom link before the day. It will also be in the calendar invite."}</p>
+<div class="row"><a class="btn" href="/workshop/calendar.ics">Add to my calendar</a></div>
+<p class="muted small" style="margin-top:16px">${join ? "Your Zoom joining link is in the confirmation email we just sent. Keep that email." : "We will email your Zoom link before the day."} If it is not in your inbox in a few minutes, check spam or promotions.</p>
 <div class="card" style="margin-top:32px;text-align:left"><h3>Want a head start?</h3><p class="muted" style="margin:6px 0 14px">AI Literacy in 7 Days is free. One short lesson a day, and you can start today.</p><a class="btn sec sm" href="/courses/ai-literacy-in-7-days">See the free course</a></div>
 </div></section>`);
 }
@@ -133,6 +135,10 @@ export async function workshopPost(request, env, ctx, url) {
   const vals = { name: clean(f.get("name"), 120), email: clean(f.get("email"), 200).toLowerCase(), phone: clean(f.get("phone"), 30), role: ROLES.includes(f.get("role")) ? f.get("role") : "", task: clean(f.get("task"), 500), consent: f.get("consent") === "1", src: clean(f.get("src"), 60).replace(/[^a-z0-9_-]/gi, "").toLowerCase() };
   if (clean(f.get("website"), 10)) return thanksPage(env, ctx, vals.name || "friend"); // honeypot
   if (isClosed()) return workshopPage(env, ctx, url, vals, "", 410);
+  // Each sign-up sends two emails and calls the webhook, so cap it per connection.
+  const rlKey = `workshop:${A.clientIp(request)}`;
+  if (await A.rateLimited(env.DB, rlKey, 10, 3600)) return workshopPage(env, ctx, url, vals, "Too many sign-ups from this connection. Please try again in an hour.", 429);
+  await A.recordFailure(env.DB, rlKey);
   const bad = (msg) => workshopPage(env, ctx, url, vals, msg, 400);
   if (!vals.name) return bad("Please enter your first name.");
   if (!emailOk(vals.email)) return bad("Please enter a valid email address.");
@@ -188,7 +194,8 @@ const fold = (line) => {
 
 export function workshopCalendar(env) {
   const join = joinUrl(env);
-  const desc = `Free live workshop from Zionstand Academy, with David and Tobi.\n\n${join ? "Join here: " + join : "We will send your joining link before the day."}\n\nBring one real task from your week, and have a free AI assistant (ChatGPT, Claude, Gemini or Meta AI) open on your phone or laptop.\n\nAfter the workshop: the free course AI Literacy in 7 Days at academy.zionstand.com`;
+  // Public file (no sign-up needed), so it never carries the Zoom link: that is in the confirmation email.
+  const desc = `Free live workshop from Zionstand Academy, with David and Tobi.\n\n${join ? "Your Zoom joining link is in your confirmation email." : "We will send your joining link before the day."}\n\nBring one real task from your week, and have a free AI assistant (ChatGPT, Claude, Gemini or Meta AI) open on your phone or laptop.\n\nAfter the workshop: the free course AI Literacy in 7 Days at academy.zionstand.com`;
   const lines = [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Zionstand Academy//Workshop//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
     "BEGIN:VEVENT",
@@ -197,8 +204,8 @@ export function workshopCalendar(env) {
     `DTSTART:${EVENT.start}`, `DTEND:${EVENT.end}`,
     `SUMMARY:${icsText(EVENT.title + " (free workshop)")}`,
     `DESCRIPTION:${icsText(desc)}`,
-    `LOCATION:${icsText(join || EVENT.where)}`,
-    `URL:${join || "https://academy.zionstand.com/workshop"}`,
+    `LOCATION:${icsText(EVENT.where)}`,
+    `URL:https://academy.zionstand.com/workshop`,
     "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Free AI workshop tomorrow at 11:00", "TRIGGER:-P1D", "END:VALARM",
     "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Free AI workshop starts in 1 hour", "TRIGGER:-PT1H", "END:VALARM",
     "END:VEVENT", "END:VCALENDAR",
