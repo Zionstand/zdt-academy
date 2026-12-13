@@ -26,6 +26,25 @@ export const fileUrl = (f) => `/files/${f.id}/${urlName(f.name)}`;
 export const humanSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : b >= 1024 ? Math.round(b / 1024) + " KB" : b + " B");
 const label = (f) => esc(f.title || f.name);
 const typeTag = (f) => (ext(f.name) || "file").toUpperCase();
+// Only same-site paths: "/admin/..." yes, "//evil.example" or "https://..." no.
+const safeBack = (v) => { const b = String(v || ""); return /^\/(?![\/\\])[^\s]*$/.test(b) ? b : "/admin/courses"; };
+// First bytes of each allowed image and PDF, so a renamed file of another type is refused.
+const MAGIC = { png: [[0x89, 0x50, 0x4e, 0x47]], jpg: [[0xff, 0xd8, 0xff]], jpeg: [[0xff, 0xd8, 0xff]], gif: [[0x47, 0x49, 0x46, 0x38]], webp: [[0x52, 0x49, 0x46, 0x46]], pdf: [[0x25, 0x50, 0x44, 0x46, 0x2d]] };
+async function magicOk(file, e) {
+  const sigs = MAGIC[e];
+  if (!sigs) return true;
+  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  return sigs.some((sig) => sig.every((b, i) => head[i] === b));
+}
+
+// Remove the R2 objects of every file under a course, module or lesson. Call before the D1 delete,
+// because the cascade removes the files rows and with them the keys.
+export async function purgeFiles(env, where, id) {
+  if (!storageReady(env)) return;
+  const sql = { course: "SELECT r2_key FROM files WHERE course_id = ?", lesson: "SELECT r2_key FROM files WHERE lesson_id = ?", module: "SELECT f.r2_key FROM files f JOIN lessons l ON l.id = f.lesson_id WHERE l.module_id = ?" }[where];
+  const { results } = await env.DB.prepare(sql).bind(id).all();
+  for (let i = 0; i < results.length; i += 1000) await env.FILES.delete(results.slice(i, i + 1000).map((r) => r.r2_key));
+}
 
 // ---------- serving ----------
 export async function serveFile(env, ctx, id) {
@@ -33,6 +52,8 @@ export async function serveFile(env, ctx, id) {
   const f = await env.DB.prepare("SELECT f.*, c.status AS course_status FROM files f LEFT JOIN courses c ON c.id = f.course_id WHERE f.id = ?").bind(id).first();
   if (!f) return new Response("Not found", { status: 404 });
   const staff = ctx.session && (ctx.session.user.role === "admin" || ctx.session.user.role === "instructor");
+  // Files of a draft course are for staff only, whatever their kind, until the course is published.
+  if (!staff && f.course_id && f.course_status !== "published") return new Response("Not found", { status: 404 });
   const open = f.kind !== "download" || f.visibility === "public";
   if (!open && !staff) {
     if (!ctx.session) return redirect(`/login?next=${encodeURIComponent(ctx.path)}`);
@@ -57,15 +78,16 @@ export async function serveFile(env, ctx, id) {
 // form fields: file, kind (image|download|cover), course_id, lesson_id?, visibility?, title?, back?
 export async function upload(request, env, ctx, f) {
   const wantsJson = (request.headers.get("accept") || "").includes("application/json");
-  const back = String(f.get("back") || "/admin/courses");
+  const back = safeBack(f.get("back"));
   const fail = (msg) => (wantsJson ? jsonResponse({ error: msg }, 400) : redirect(`${back}${back.includes("?") ? "&" : "?"}err=${encodeURIComponent(msg)}`));
-  if (!storageReady(env)) return fail("File storage is not connected yet. Create the R2 bucket zionstand-academy-files (see apps/academy/FILES.md).");
+  if (!storageReady(env)) return fail("File storage is not connected yet. Create the R2 bucket zionstand-academy-files (see FILES.md).");
   const file = f.get("file");
   if (!file || typeof file === "string" || !file.size) return fail("Choose a file first.");
   if (file.size > MAX_BYTES) return fail(`That file is ${humanSize(file.size)}. The limit is 50 MB. Put videos on YouTube instead.`);
   const kind = ["image", "download", "cover"].includes(f.get("kind")) ? f.get("kind") : "download";
   const e = ext(file.name), allowed = kind === "download" ? DOC : IMAGE;
   if (!allowed[e]) return fail(kind === "download" ? "That file type is not allowed. Use PDF, Word, Excel, PowerPoint, CSV, text, ZIP, MP3 or an image." : "Images must be PNG, JPG, GIF or WebP.");
+  if (!(await magicOk(file, e))) return fail(`That file does not look like a real .${e} file. Export it again and retry.`);
   const courseId = int(f.get("course_id")), lessonId = int(f.get("lesson_id")) || null;
   const course = await env.DB.prepare("SELECT id FROM courses WHERE id = ?").bind(courseId).first();
   if (!course) return fail("Course not found.");
@@ -85,7 +107,7 @@ export async function upload(request, env, ctx, f) {
 }
 
 export async function update(env, ctx, f) {
-  const id = int(f.get("id")), back = String(f.get("back") || "/admin/courses");
+  const id = int(f.get("id")), back = safeBack(f.get("back"));
   const row = await env.DB.prepare("SELECT * FROM files WHERE id = ?").bind(id).first();
   if (!row) return redirect(`${back}?err=${encodeURIComponent("File not found.")}`);
   if (f.get("action") === "delete") {
@@ -101,7 +123,7 @@ export async function update(env, ctx, f) {
 }
 
 // ---------- admin panels ----------
-const notReady = `<div class="flash err" role="status">File storage is not connected yet, so uploads are off. Everything else works as before. Setup: apps/academy/FILES.md.</div>`;
+const notReady = `<div class="flash err" role="status">File storage is not connected yet, so uploads are off. Everything else works as before. Setup: FILES.md.</div>`;
 
 function fileRows(session, rows, back) {
   if (!rows.length) return `<p class="muted small">No files yet.</p>`;

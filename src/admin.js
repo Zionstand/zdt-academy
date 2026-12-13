@@ -108,7 +108,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
   if (m === "POST") {
     if (path === "/admin/preview") return null; // handled by worker (JSON)
     if (path === "/admin/courses/save") return courseSave(env, ctx, f);
-    if (path === "/admin/courses/delete") { await env.DB.prepare("DELETE FROM courses WHERE id = ?").bind(int(f.get("id"))).run(); await audit(env, ctx.session.user.id, "course_deleted", String(f.get("id"))); return back("/admin/courses", "Course deleted."); }
+    if (path === "/admin/courses/delete") { await F.purgeFiles(env, "course", int(f.get("id"))); await env.DB.prepare("DELETE FROM courses WHERE id = ?").bind(int(f.get("id"))).run(); await audit(env, ctx.session.user.id, "course_deleted", String(f.get("id"))); return back("/admin/courses", "Course deleted."); }
     if (path === "/admin/modules/save") {
       const cid = int(f.get("course_id")), id = int(f.get("id")), title = String(f.get("title") || "").trim().slice(0, 160);
       if (!title) return back(`/admin/courses/${cid}`, "", "Module needs a title.");
@@ -116,7 +116,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
       else { const mx = await env.DB.prepare("SELECT COALESCE(MAX(position),0)+1 AS p FROM modules WHERE course_id = ?").bind(cid).first(); await env.DB.prepare("INSERT INTO modules (course_id, title, position) VALUES (?,?,?)").bind(cid, title, mx.p).run(); }
       return back(`/admin/courses/${cid}`, "Module saved.");
     }
-    if (path === "/admin/modules/delete") { const cid = int(f.get("course_id")); await env.DB.prepare("DELETE FROM modules WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).run(); return back(`/admin/courses/${cid}`, "Module deleted."); }
+    if (path === "/admin/modules/delete") { const cid = int(f.get("course_id")); if (await env.DB.prepare("SELECT 1 FROM modules WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).first()) await F.purgeFiles(env, "module", int(f.get("id"))); await env.DB.prepare("DELETE FROM modules WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).run(); return back(`/admin/courses/${cid}`, "Module deleted."); }
     if (path === "/admin/lessons/new") {
       const cid = int(f.get("course_id")), mid = int(f.get("module_id")), title = String(f.get("title") || "").trim().slice(0, 160);
       const ok = await env.DB.prepare("SELECT 1 FROM modules WHERE id = ? AND course_id = ?").bind(mid, cid).first();
@@ -136,7 +136,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
       await env.DB.prepare("UPDATE lessons SET title=?, module_id=?, position=?, duration_min=?, video_url=?, body_md=?, free_preview=?, updated_at=datetime('now') WHERE id=?").bind(title, int(f.get("module_id")), int(f.get("position")), Math.min(600, Math.max(0, int(f.get("duration_min")))), video, String(f.get("body_md") || "").slice(0, 100000), f.get("free_preview") ? 1 : 0, id).run();
       return back(`/admin/lessons/${id}`, "Saved.");
     }
-    if (path === "/admin/lessons/delete") { const cid = int(f.get("course_id")); await env.DB.prepare("DELETE FROM lessons WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).run(); return back(`/admin/courses/${cid}`, "Lesson deleted."); }
+    if (path === "/admin/lessons/delete") { const cid = int(f.get("course_id")); if (await env.DB.prepare("SELECT 1 FROM lessons WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).first()) await F.purgeFiles(env, "lesson", int(f.get("id"))); await env.DB.prepare("DELETE FROM lessons WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).run(); return back(`/admin/courses/${cid}`, "Lesson deleted."); }
     if (path === "/admin/enroll") {
       const cid = int(f.get("course_id")), email = String(f.get("email") || "").trim().toLowerCase();
       const u = await env.DB.prepare("SELECT id, email, name FROM users WHERE email = ?").bind(email).first();
