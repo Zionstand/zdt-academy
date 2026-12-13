@@ -113,3 +113,20 @@ export function videoEmbed(url) {
 }
 
 export const ngn = (n) => (n > 0 ? "₦" + Number(n).toLocaleString("en-NG") : "Free");
+
+// ---------- admin lists: search and pages ----------
+// pageArgs reads ?q= and ?page=; like() makes a safe LIKE pattern (wildcards in the search are literal).
+export function pageArgs(url, per = 50) {
+  const q = String(url?.searchParams?.get("q") || "").trim().slice(0, 100);
+  const page = Math.max(1, parseInt(url?.searchParams?.get("page") || "1", 10) || 1);
+  return { q, page, per, offset: (page - 1) * per, like: `%${q.replace(/[\\%_]/g, (c) => "\\" + c)}%` };
+}
+export function searchBox(path, q, placeholder) {
+  return `<form method="get" action="${esc(path)}" class="row" style="margin-bottom:12px"><input type="search" name="q" value="${esc(q)}" placeholder="${esc(placeholder)}" aria-label="Search" style="max-width:320px"><button class="btn sec sm" type="submit">Search</button>${q ? `<a class="small" href="${esc(path)}">Clear</a>` : ""}</form>`;
+}
+export function pager(path, { q, page, per }, total) {
+  const pages = Math.max(1, Math.ceil(total / per));
+  if (pages <= 1) return `<p class="small muted" style="margin-top:8px">${total} in total.</p>`;
+  const href = (p) => `${path}?${new URLSearchParams({ ...(q ? { q } : {}), page: String(p) })}`;
+  return `<p class="row small" style="margin-top:10px;gap:12px">${page > 1 ? `<a class="btn sec sm" href="${esc(href(page - 1))}">&larr; Newer</a>` : ""}<span class="muted">Page ${page} of ${pages} &middot; ${total} in total</span>${page < pages ? `<a class="btn sec sm" href="${esc(href(page + 1))}">Older &rarr;</a>` : ""}</p>`;
+}

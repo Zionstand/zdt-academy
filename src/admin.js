@@ -2,7 +2,7 @@
 import { esc, redirect, jsonResponse, slugify } from "../shared/html.js";
 import * as A from "../shared/auth.js";
 import { renderMarkdown } from "../shared/markdown.js";
-import { render, csrf, ngn } from "./ui.js";
+import { render, csrf, ngn, pageArgs, searchBox, pager } from "./ui.js";
 import { audit, notFound } from "./student.js";
 import { adminOrders, payMode } from "./pay.js";
 import * as L from "./learning.js";
@@ -34,19 +34,22 @@ async function coursesList(env, ctx) {
   return render({ ...ctx, title: "Courses | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path, ctx.session.user.role)}<div class="row sb" style="margin-bottom:16px"><h1 style="font-size:2rem">Courses</h1><a class="btn" href="/admin/courses/new">New course</a></div><table><tr><th>Course</th><th>Status</th><th>Price</th><th>Lessons</th><th>Students</th></tr>${results.map((c) => `<tr><td><a href="/admin/courses/${c.id}"><b>${esc(c.title)}</b></a><div class="small muted mono">/courses/${esc(c.slug)}</div></td><td><span class="pill ${c.status === "published" ? "free" : ""}">${c.status}</span></td><td>${ngn(c.price_ngn)}</td><td>${c.lessons}</td><td>${c.students}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No courses yet.</td></tr>`}</table>`) });
 }
 
-async function courseEditor(env, ctx, id) {
+async function courseEditor(env, ctx, id, url = null) {
   const c = id ? await env.DB.prepare("SELECT * FROM courses WHERE id = ?").bind(id).first() : { id: "", slug: "", title: "", summary: "", description_md: "", cover: "", level: "Beginner", price_ngn: 0, status: "draft", position: 0 };
   if (!c) return null;
   let curr = "";
   if (id) {
     const { results: mods } = await env.DB.prepare("SELECT m.*, (SELECT COUNT(*) FROM quiz_questions q WHERE q.module_id = m.id) AS qn FROM modules m WHERE m.course_id = ? ORDER BY m.position, m.id").bind(id).all();
     const { results: les } = await env.DB.prepare("SELECT id, module_id, title, position, free_preview, video_url FROM lessons WHERE course_id = ? ORDER BY position, id").bind(id).all();
-    const { results: enr } = await env.DB.prepare("SELECT u.id, u.email, u.name, e.source FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.course_id = ? ORDER BY e.created_at DESC LIMIT 100").bind(id).all();
+    const pa = pageArgs(url), enrWhere = `e.course_id = ?1${pa.q ? " AND (u.email LIKE ?2 ESCAPE '\\' OR u.name LIKE ?2 ESCAPE '\\')" : ""}`, enrBind = pa.q ? [id, pa.like] : [id];
+    const enrTotal = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM enrollments e JOIN users u ON u.id = e.user_id WHERE ${enrWhere}`).bind(...enrBind).first()).n;
+    const { results: enr } = await env.DB.prepare(`SELECT u.id, u.email, u.name, e.source FROM enrollments e JOIN users u ON u.id = e.user_id WHERE ${enrWhere} ORDER BY e.created_at DESC LIMIT ${pa.per} OFFSET ${pa.offset}`).bind(...enrBind).all();
+    const enrNav = { box: searchBox(`/admin/courses/${id}`, pa.q, "Search learners on this course"), pages: pager(`/admin/courses/${id}`, pa, enrTotal) };
     curr = `<div class="row sb" style="margin:36px 0 12px"><h2>Curriculum</h2><a class="btn sec sm" href="/admin/courses/${id}/progress">Learner progress</a></div>${mods.map((m) => `<div class="card" style="margin-bottom:14px"><form method="post" action="/admin/modules/save" class="row">${csrf(ctx.session)}<input type="hidden" name="id" value="${m.id}"><input type="hidden" name="course_id" value="${id}"><input type="text" name="title" value="${esc(m.title)}" aria-label="Module title" style="flex:1;min-width:200px" required><input type="number" name="position" value="${m.position}" aria-label="Order" style="width:80px"><button class="btn sec sm" type="submit">Save module</button></form><form method="post" action="/admin/modules/delete" data-confirm="Delete this module and all its lessons?" style="margin-top:8px">${csrf(ctx.session)}<input type="hidden" name="id" value="${m.id}"><input type="hidden" name="course_id" value="${id}"><button class="btn bad sm" type="submit">Delete module</button> <a class="btn sec sm" href="/admin/modules/${m.id}">Checkpoint: ${m.qn} quiz question${m.qn === 1 ? "" : "s"}${m.assignment_md ? ", assignment" : ", no assignment"}</a></form><ul style="list-style:none;padding:0;margin:14px 0">${les.filter((l) => l.module_id === m.id).map((l) => `<li style="padding:8px 0;border-top:1px solid #eee8dc" class="row sb"><a href="/admin/lessons/${l.id}">${esc(l.title)}</a><span class="small muted">#${l.position}${l.free_preview ? " &middot; free preview" : ""}${l.video_url ? " &middot; video" : ""}</span></li>`).join("") || '<li class="muted small">No lessons yet.</li>'}</ul><form method="post" action="/admin/lessons/new" class="row">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="hidden" name="module_id" value="${m.id}"><input type="text" name="title" placeholder="New lesson title" aria-label="New lesson title" style="flex:1;min-width:200px" required><button class="btn sm" type="submit">Add lesson</button></form></div>`).join("")}
 <form method="post" action="/admin/modules/save" class="card row">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="text" name="title" placeholder="New module title, e.g. Getting started" aria-label="New module title" style="flex:1;min-width:200px" required><button class="btn" type="submit">Add module</button></form>
 <h2 style="margin:36px 0 12px">Access</h2><p class="muted small">Students on free courses enrol themselves. For paid courses, grant access here by email (the person must have signed up first).</p>
 <form method="post" action="/admin/enroll" class="row" style="margin:12px 0">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="email" name="email" placeholder="student@email.com" aria-label="Student email" style="flex:1;min-width:220px" required><button class="btn" type="submit">Grant access</button></form>
-<table><tr><th>Student</th><th>Source</th><th></th></tr>${enr.map((e) => `<tr><td>${esc(e.name)} <span class="muted small">${esc(e.email)}</span></td><td>${esc(e.source)}</td><td><form method="post" action="/admin/unenroll" data-confirm="Remove this student's access to the course? Their progress is kept.">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="hidden" name="user_id" value="${e.id}"><button class="btn bad sm" type="submit">Remove access</button></form></td></tr>`).join("") || '<tr><td colspan="3" class="muted">No students yet.</td></tr>'}</table>`;
+${enrNav.box}<table><tr><th>Student</th><th>Source</th><th></th></tr>${enr.map((e) => `<tr><td>${esc(e.name)} <span class="muted small">${esc(e.email)}</span></td><td>${esc(e.source)}</td><td><form method="post" action="/admin/unenroll" data-confirm="Remove this student's access to the course? Their progress is kept.">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="hidden" name="user_id" value="${e.id}"><button class="btn bad sm" type="submit">Remove access</button></form></td></tr>`).join("") || '<tr><td colspan="3" class="muted">No students yet.</td></tr>'}</table>${enrNav.pages}`;
   }
   const body = wrap(`${subnav("/admin/courses", ctx.session.user.role)}<form method="post" action="/admin/courses/save" data-csrf="${esc(ctx.session.csrf)}">${csrf(ctx.session)}<input type="hidden" name="id" value="${esc(c.id)}"><div class="row sb"><h1 style="font-size:1.8rem">${id ? "Edit course" : "New course"}</h1><div class="row"><select name="status" aria-label="Status" style="width:auto"><option value="draft"${c.status === "draft" ? " selected" : ""}>Draft</option><option value="published"${c.status === "published" ? " selected" : ""}>Published</option></select><button class="btn" type="submit">Save</button>${id && c.status === "published" ? `<a class="btn sec" href="/courses/${esc(c.slug)}" target="_blank" rel="noopener">View</a>` : id ? `<a class="btn sec" href="/courses/${esc(c.slug)}" target="_blank" rel="noopener">Preview</a>` : ""}</div></div>
 <label for="title">Title</label><input id="title" type="text" name="title" value="${esc(c.title)}" maxlength="160" required>
@@ -93,10 +96,13 @@ ${await F.lessonFilesPanel(env, ctx, l)}
   return render({ ...ctx, title: "Edit lesson | Academy", robots: "noindex", body, script: PREVIEW_JS + F.IMAGE_INSERT_JS });
 }
 
-async function studentsPage(env, ctx) {
-  const { results } = await env.DB.prepare("SELECT u.id, u.email, u.name, u.role, u.created_at, (SELECT COUNT(*) FROM enrollments e WHERE e.user_id=u.id) AS courses, (SELECT COUNT(*) FROM progress p WHERE p.user_id=u.id) AS done FROM users u ORDER BY u.id DESC LIMIT 300").all();
+async function studentsPage(env, ctx, url) {
+  const pa = pageArgs(url), where = pa.q ? "WHERE (u.email LIKE ?1 ESCAPE '\\' OR u.name LIKE ?1 ESCAPE '\\')" : "";
+  const bind = pa.q ? [pa.like] : [];
+  const total = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM users u ${where}`).bind(...bind).first()).n;
+  const { results } = await env.DB.prepare(`SELECT u.id, u.email, u.name, u.role, u.created_at, (SELECT COUNT(*) FROM enrollments e WHERE e.user_id=u.id) AS courses, (SELECT COUNT(*) FROM progress p WHERE p.user_id=u.id) AS done FROM users u ${where} ORDER BY u.id DESC LIMIT ${pa.per} OFFSET ${pa.offset}`).bind(...bind).all();
   const admin = ctx.session.user.role === "admin";
-  return render({ ...ctx, title: "Students | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path, ctx.session.user.role)}<h1 style="font-size:2rem;margin-bottom:6px">People</h1><p class="muted" style="margin-bottom:16px">Forgot-password help: create a reset link and send it to the person. It works once for 24 hours.</p><table><tr><th>Name</th><th>Role</th><th>Courses</th><th>Lessons done</th><th>Joined</th>${admin ? "<th></th>" : ""}</tr>${results.map((u) => `<tr><td>${esc(u.name)}<div class="small muted">${esc(u.email)}</div></td><td>${esc(u.role)}</td><td>${u.courses}</td><td>${u.done}</td><td class="small">${esc(u.created_at.slice(0, 10))}</td>${admin ? `<td><form method="post" action="/admin/reset-link">${csrf(ctx.session)}<input type="hidden" name="id" value="${u.id}"><button class="btn sec sm" type="submit">Reset link</button></form></td>` : ""}</tr>`).join("") || '<tr><td colspan="6" class="muted">No one yet.</td></tr>'}</table>`) });
+  return render({ ...ctx, title: "Students | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path, ctx.session.user.role)}<h1 style="font-size:2rem;margin-bottom:6px">People</h1><p class="muted" style="margin-bottom:16px">Forgot-password help: create a reset link and send it to the person. It works once for 24 hours.</p>${searchBox("/admin/students", pa.q, "Search name or email")}<table><tr><th>Name</th><th>Role</th><th>Courses</th><th>Lessons done</th><th>Joined</th>${admin ? "<th></th>" : ""}</tr>${results.map((u) => `<tr><td>${esc(u.name)}<div class="small muted">${esc(u.email)}</div></td><td>${esc(u.role)}</td><td>${u.courses}</td><td>${u.done}</td><td class="small">${esc(u.created_at.slice(0, 10))}</td>${admin ? `<td><form method="post" action="/admin/reset-link">${csrf(ctx.session)}<input type="hidden" name="id" value="${u.id}"><button class="btn sec sm" type="submit">Reset link</button></form></td>` : ""}</tr>`).join("") || '<tr><td colspan="6" class="muted">No one yet.</td></tr>'}</table>${pager("/admin/students", pa, total)}`) });
 }
 
 async function teamPage(env, ctx, url, link = "") {
@@ -198,7 +204,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
   if (path === "/admin/courses") return coursesList(env, ctx);
   if (path === "/admin/courses/new") return courseEditor(env, ctx, 0);
   let mm;
-  if ((mm = path.match(/^\/admin\/courses\/(\d+)$/))) return (await courseEditor(env, ctx, Number(mm[1]))) || notFound(ctx);
+  if ((mm = path.match(/^\/admin\/courses\/(\d+)$/))) return (await courseEditor(env, ctx, Number(mm[1]), url)) || notFound(ctx);
   if ((mm = path.match(/^\/admin\/lessons\/(\d+)$/))) return (await lessonEditor(env, ctx, Number(mm[1]))) || notFound(ctx);
   if ((mm = path.match(/^\/admin\/modules\/(\d+)$/))) return (await L.moduleCheckpointEditor(env, ctx, nav, Number(mm[1]))) || notFound(ctx);
   if ((mm = path.match(/^\/admin\/courses\/(\d+)\/progress$/))) return (await L.courseProgress(env, ctx, nav, Number(mm[1]))) || notFound(ctx);
@@ -210,10 +216,10 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
   if (path === "/admin/events/new") return EV.adminEventEditor(env, ctx, nav, 0);
   if ((mm = path.match(/^\/admin\/events\/(\d+)$/))) return (await EV.adminEventEditor(env, ctx, nav, Number(mm[1]))) || notFound(ctx);
   if ((mm = path.match(/^\/admin\/events\/(\d+)\/registrations\.csv$/))) return EV.registrationsCsv(env, Number(mm[1]));
-  if (path === "/admin/students") return studentsPage(env, ctx);
+  if (path === "/admin/students") return studentsPage(env, ctx, url);
   if (path === "/admin/workshop") return workshopAdmin(env, ctx, nav);
   if (path === "/admin/workshop.csv") return workshopCsv(env);
-  if (path === "/admin/orders") return adminOrders(env, ctx, subnav(ctx.path, ctx.session.user.role));
+  if (path === "/admin/orders") return adminOrders(env, ctx, subnav(ctx.path, ctx.session.user.role), url);
   if (path === "/admin/team") return role === "admin" ? teamPage(env, ctx, url) : notFound(ctx);
   if (path === "/admin/badges") return BG.adminBadges(env, ctx, nav, url);
   if (path === "/admin/emails") return role === "admin" ? E.emailsPage(env, ctx, nav) : notFound(ctx);
