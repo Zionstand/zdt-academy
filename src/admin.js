@@ -101,10 +101,16 @@ async function teamPage(env, ctx, url, link = "") {
   return render({ ...ctx, title: "Team | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path)}<h1 style="font-size:2rem;margin-bottom:6px">Team</h1><p class="muted">Instructors can create and edit courses. Admins can also create invites and reset links.</p>${link ? `<div class="flash ok" style="word-break:break-all;margin-top:14px">One-time link (works once, 24 hours):<br><b class="mono">${esc(link)}</b></div>` : ""}<form method="post" action="/admin/invite" class="card row" style="margin-top:16px">${csrf(ctx.session)}<select name="role" aria-label="Role" style="width:auto"><option value="instructor">Instructor</option><option value="admin">Admin</option></select><button class="btn" type="submit">Create invite link</button></form>`) });
 }
 
+// Instructors build and teach courses. Anything that deletes in bulk, touches money, or exports personal data
+// in bulk is for admins only.
+const ADMIN_ONLY_POST = new Set(["/admin/courses/delete", "/admin/events/delete", "/admin/funnel/guide", "/admin/unenroll"]);
+const ADMIN_ONLY_GET = [/^\/admin\/students$/, /^\/admin\/orders$/, /^\/admin\/workshop(\.csv)?$/, /\.csv$/];
+
 export async function handleAdmin(request, env, ctx, url, path, f) {
   const role = ctx.session.user.role;
   if (role !== "admin" && role !== "instructor") return notFound(ctx);
   const m = request.method;
+  if (role !== "admin" && (m === "POST" ? ADMIN_ONLY_POST.has(path) : ADMIN_ONLY_GET.some((re) => re.test(path)))) return notFound(ctx);
   if (m === "POST") {
     if (path === "/admin/preview") return null; // handled by worker (JSON)
     if (path === "/admin/courses/save") return courseSave(env, ctx, f);
@@ -141,6 +147,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
       const cid = int(f.get("course_id")), email = String(f.get("email") || "").trim().toLowerCase();
       const u = await env.DB.prepare("SELECT id, email, name FROM users WHERE email = ?").bind(email).first();
       if (!u) return back(`/admin/courses/${cid}`, "", "No account with that email. Ask them to sign up first.");
+      if (role !== "admin" && (await env.DB.prepare("SELECT 1 FROM courses WHERE id = ? AND price_ngn > 0").bind(cid).first())) return back(`/admin/courses/${cid}`, "", "Only an admin can give free access to a paid course.");
       const ins = await env.DB.prepare("INSERT INTO enrollments (user_id, course_id, source) VALUES (?,?,'granted') ON CONFLICT(user_id, course_id) DO NOTHING").bind(u.id, cid).run();
       const c = await env.DB.prepare("SELECT title, slug, status FROM courses WHERE id = ?").bind(cid).first();
       if (ins.meta?.changes && c && c.status === "published") { const p = N.isPlanCourse(env, c.slug) ? N.sendPlanWelcome(env, u, { id: cid, title: c.title, slug: c.slug }) : sendTemplate(env, "enrolled", u, { course: c.title, link: `${siteUrl(env)}/courses/${c.slug}` }, { dedupe: `enrolled:${u.id}:${cid}` }); if (ctx.wait) ctx.wait(p); else await p; }
