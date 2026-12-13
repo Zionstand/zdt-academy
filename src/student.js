@@ -198,6 +198,10 @@ export async function setupPost(request, env, ctx, reset) {
   if (!A.originOk(request)) return new Response("Forbidden", { status: 403 });
   const f = await request.formData();
   const token = String(f.get("token") || ""), pw = String(f.get("password") || ""), pw2 = String(f.get("password2") || "");
+  // Setup and reset links are random, but cap guessing and form spam per connection anyway.
+  const k = `${reset ? "rs" : "setup"}:${A.clientIp(request)}`;
+  if (await A.rateLimited(env.DB, k, 20, 3600)) return render({ ...ctx, status: 429, title: "Too many attempts", body: box(`<h1 style="font-size:1.6rem">Too many attempts</h1><p class="muted" style="margin-top:8px">Please try again in an hour.</p>`) });
+  await A.recordFailure(env.DB, k);
   const row = await A.findSetupToken(env.DB, token);
   if (!row) return render({ ...ctx, status: 410, title: "Link expired", body: box(`<h1 style="font-size:1.6rem">This link has expired</h1>`) });
   const isReset = row.role.startsWith("reset:");
@@ -237,7 +241,11 @@ export async function accountPost(env, ctx, f, request) {
   const u = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(ctx.session.user.id).first();
   const pw = String(f.get("password") || "");
   const err = (m) => redirect(`/account?err=${encodeURIComponent(m)}`);
-  if (!(await A.verifyPassword(String(f.get("current") || ""), u))) return err("Current password is not right.");
+  // Password guesses from a stolen session are capped like logins.
+  const k = `acct:${u.id}`;
+  if (await A.rateLimited(env.DB, k, 6)) return err("Too many attempts. Wait 15 minutes and try again.");
+  if (!(await A.verifyPassword(String(f.get("current") || ""), u))) { await A.recordFailure(env.DB, k); return err("Current password is not right."); }
+  await A.clearFailures(env.DB, k);
   const prob = A.passwordProblem(pw);
   if (prob) return err(prob);
   if (pw !== String(f.get("password2") || "")) return err("The two new passwords do not match.");

@@ -20,11 +20,14 @@ import { render } from "./ui.js";
 import { esc } from "../shared/html.js";
 
 const ROBOTS = "User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /dashboard\nDisallow: /account\nDisallow: /learn/\nDisallow: /orders\nDisallow: /payment/\nSitemap: https://academy.zionstand.com/sitemap.xml\n";
-const forbidden = () => new Response("Forbidden", { status: 403, headers: { "content-type": "text/plain" } });
+// Plain-text answers carry the same basic safety headers as pages.
+const SAFE = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "strict-origin-when-cross-origin" };
+const text = (body, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", ...SAFE } });
+const forbidden = () => text("Forbidden", 403);
 
 export default {
   async fetch(request, env, exec) {
-    if (!env.DB) return new Response("Academy is not configured.", { status: 503 });
+    if (!env.DB) return text("Academy is not configured.", 503);
     const url = new URL(request.url);
     const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, "") : "/";
     const method = request.method;
@@ -77,7 +80,12 @@ export default {
         if (path === "/setup") return S.setupPost(request, env, ctx, false);
         if (path === "/reset") return S.setupPost(request, env, ctx, true);
         if (path === "/forgot") return S.forgotPost(request, env, ctx);
-        if (path === "/email/off") return emailOff(env, ctx, url, true); // one-click unsubscribe (RFC 8058): the token is the proof
+        if (path === "/email/off") { // one-click unsubscribe (RFC 8058): the token is the proof
+          const k = `off:${A.clientIp(request)}`;
+          if (await A.rateLimited(env.DB, k, 30, 3600)) return text("Too many requests. Please try again in an hour.", 429);
+          await A.recordFailure(env.DB, k);
+          return emailOff(env, ctx, url, true);
+        }
         if (path === "/workshop") return A.originOk(request) ? W.workshopPost(request, env, ctx, url) : forbidden(); // public form, same-origin only
         if (path === "/webhooks/paystack") return P.webhook(request, env); // signed by Paystack, no session or CSRF
         const evm = path.match(/^\/events\/([a-z0-9-]+)\/register$/);
@@ -105,7 +113,7 @@ export default {
         if (path.startsWith("/admin/")) return handleAdmin(request, env, ctx, url, path, f);
         return S.notFound(ctx);
       }
-      return new Response("Method not allowed", { status: 405 });
+      return text("Method not allowed", 405);
     } catch (e) {
       console.error("academy error", e?.stack || e?.message);
       return errorPage();
@@ -126,7 +134,7 @@ function errorPage() {
   try {
     return render({ session: null, n: nonce(), status: 500, title: "Something went wrong | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap" style="text-align:center;max-width:620px"><h1>Something went wrong</h1><p class="muted" style="margin:12px 0 22px">This is on our side, not yours. Please go back and try again in a minute. Your progress is saved. If it keeps happening, email <a href="mailto:info@zionstand.com">info@zionstand.com</a> and tell us what you were doing.</p><a class="btn" href="/">Go to the home page</a></div></section>` });
   } catch {
-    return new Response("Something went wrong. Please go back and try again.", { status: 500, headers: { "content-type": "text/plain" } });
+    return text("Something went wrong. Please go back and try again.", 500);
   }
 }
 
@@ -135,7 +143,7 @@ async function emailOff(env, ctx, url, post) {
   const box = (h) => render({ ...ctx, title: "Email settings | Zionstand Academy", robots: "noindex", body: `<div class="authbox"><div class="card">${h}</div></div>` });
   if (post) {
     const u = await M.optOutUser(env, id, t);
-    if (!u) return new Response("This link is not valid.", { status: 400, headers: { "content-type": "text/plain" } });
+    if (!u) return text("This link is not valid.", 400);
     return box(`<h1 style="font-size:1.6rem">Reminders are off</h1><p class="muted" style="margin-top:8px">We will not send lesson reminders or course news to ${esc(u.email)}. You will still get account emails such as receipts and password resets. You can turn reminders back on from your <a href="/account">account page</a>.</p>`);
   }
   return box(`<h1 style="font-size:1.6rem">Stop lesson reminders?</h1><p class="muted" style="margin-top:8px">You will still get account emails such as receipts and password resets.</p><form method="post" action="/email/off?u=${encodeURIComponent(id)}&t=${encodeURIComponent(t)}"><p style="margin-top:18px"><button class="btn" type="submit">Stop reminders</button></p></form>`);

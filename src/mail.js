@@ -3,7 +3,7 @@
 // Every send is logged in email_log; a dedupe key makes a repeat of the same event a no-op.
 import { esc } from "../shared/html.js";
 import { renderMarkdown } from "../shared/markdown.js";
-import { randomToken } from "../shared/auth.js";
+import { randomToken, timingSafeEqual } from "../shared/auth.js";
 import { reminderKey, reminderExtras } from "./nudges.js";
 
 export const siteUrl = (env) => (env.SITE_URL || "https://academy.zionstand.com").replace(/\/+$/, "");
@@ -314,7 +314,7 @@ async function nextStep(env, userId, courseId, slug) {
 // ---------- unsubscribe ----------
 export async function optOutUser(env, id, token) {
   const u = await env.DB.prepare("SELECT id, email, email_token FROM users WHERE id = ?").bind(Number(id) || 0).first();
-  if (!u || !u.email_token || !token || u.email_token !== token) return null;
+  if (!u || !u.email_token || !token || !timingSafeEqual(String(token), u.email_token)) return null;
   await env.DB.prepare("UPDATE users SET email_opt_out = 1 WHERE id = ?").bind(u.id).run();
   return u;
 }
