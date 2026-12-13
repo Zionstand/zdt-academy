@@ -216,19 +216,26 @@ async function deliver(env, to, msg) {
 export async function sendTemplate(env, key, user, vars = {}, opts = {}) {
   try {
     if (!user || !user.email) return "skipped";
+    // Callers often pass the session user, which has no email settings. Load them so opt-out always holds.
+    if (user.id && (user.email_opt_out === undefined || user.email_token === undefined)) {
+      const r = await env.DB.prepare("SELECT email_opt_out, email_token FROM users WHERE id = ?").bind(user.id).first();
+      if (r) user = { ...user, email_opt_out: r.email_opt_out, email_token: r.email_token };
+    }
     const msg = await compose(env, key, user, vars, opts.tpl || null);
-    const log = (status, pid = "", err = "") => env.DB.prepare("INSERT INTO email_log (dedupe, user_id, to_email, template, subject, status, provider_id, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(dedupe) DO NOTHING").bind(opts.dedupe || null, user.id || null, user.email, key, msg.subject, status, pid, String(err).slice(0, 300)).run();
+    const log = (status, pid = "", err = "", dedupe = opts.dedupe) => env.DB.prepare("INSERT INTO email_log (dedupe, user_id, to_email, template, subject, status, provider_id, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(dedupe) DO NOTHING").bind(dedupe || null, user.id || null, user.email, key, msg.subject, status, pid, String(err).slice(0, 300)).run();
     if (opts.dedupe && (await env.DB.prepare("SELECT 1 FROM email_log WHERE dedupe = ?").bind(opts.dedupe).first())) return "duplicate";
-    if (!msg.enabled && !opts.force) { await log("skipped", "", "template turned off"); return "skipped"; }
-    if (msg.kind === "reminder" && user.email_opt_out && !opts.force) { await log("skipped", "", "learner opted out"); return "skipped"; }
-    if (mailMode(env) === "off") { await log("skipped", "", "email not set up"); return "skipped"; }
+    // A skip is logged without the dedupe key, so the email can still go once the reason is gone.
+    if (!msg.enabled && !opts.force) { await log("skipped", "", "template turned off", null); return "skipped"; }
+    if (msg.kind === "reminder" && user.email_opt_out && !opts.force) { await log("skipped", "", "learner opted out", null); return "skipped"; }
+    if (mailMode(env) === "off") { await log("skipped", "", "email not set up", null); return "skipped"; }
     // Claim the dedupe key before sending, so two requests at once cannot both send.
     if (opts.dedupe) {
       const claim = await env.DB.prepare("INSERT INTO email_log (dedupe, user_id, to_email, template, subject, status) VALUES (?, ?, ?, ?, ?, 'skipped') ON CONFLICT(dedupe) DO NOTHING").bind(opts.dedupe, user.id || null, user.email, key, msg.subject).run();
       if (!claim.meta.changes) return "duplicate";
     }
+    // A failed send releases its dedupe key (renamed to failed:...), so the next trigger or cron run can try again.
     const finish = (status, pid, err) => (opts.dedupe
-      ? env.DB.prepare("UPDATE email_log SET status = ?, provider_id = ?, error = ?, created_at = datetime('now') WHERE dedupe = ?").bind(status, pid, String(err).slice(0, 300), opts.dedupe).run()
+      ? env.DB.prepare("UPDATE email_log SET status = ?, provider_id = ?, error = ?, created_at = datetime('now'), dedupe = CASE WHEN ? = 'failed' THEN 'failed:' || id || ':' || dedupe ELSE dedupe END WHERE dedupe = ?").bind(status, pid, String(err).slice(0, 300), status, opts.dedupe).run()
       : log(status, pid, err));
     try {
       const pid = await deliver(env, user.email, msg);
@@ -264,9 +271,10 @@ export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}
       AND e.created_at > datetime('now', '-60 days')
     ORDER BY e.created_at DESC LIMIT 2000`).all();
   const recent = new Set((await env.DB.prepare("SELECT DISTINCT user_id FROM email_log WHERE template IN ('next_lesson','comeback','ai7_reminder','ai7_finish_by','ai7_midway') AND status = 'sent' AND created_at > datetime('now', '-20 hours')").all()).results.map((r) => r.user_id));
-  let sent = 0, checked = 0;
+  let sent = 0, checked = 0, fails = 0;
   for (const r of results) {
     if (sent >= limit) break;
+    if (fails >= 3) break; // the provider is refusing (for example a daily limit): stop, tomorrow's run retries
     if (recent.has(r.user_id)) continue;
     const last = Math.max(...[r.enrolled_at, r.last_lesson, r.last_quiz, r.last_sub].map(parseUtc).filter(Number.isFinite));
     const hours = (now - last) / 36e5;
@@ -280,9 +288,9 @@ export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}
     const vars = { course: r.title, lesson: step.title, minutes: step.minutes, percent: step.percent, done: step.done, total: step.total, link: step.link };
     // The plan course gets its own wording; the dedupe key stays next_lesson so switching never double-sends.
     const res = await sendTemplate(env, planKey || key, user, planKey ? { ...vars, ...reminderExtras(env, step) } : vars, { dedupe: `${key}:${r.user_id}:${r.course_id}:${step.ref}` });
-    if (res === "sent") { sent++; recent.add(r.user_id); }
+    if (res === "sent") { sent++; fails = 0; recent.add(r.user_id); } else if (res === "failed") fails++;
   }
-  return { sent, checked };
+  return { sent, checked, stopped: fails >= 3 };
 }
 
 // The learner's next lesson, or the checkpoint they still owe once every lesson is done.

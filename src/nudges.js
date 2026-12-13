@@ -111,8 +111,9 @@ export async function finishByPass(env, { now = Date.now(), limit = 300 } = {}) 
       AND NOT EXISTS (SELECT 1 FROM email_log x WHERE x.dedupe = 'ai7_finish_by:' || u.id || ':' || e.course_id)
     ORDER BY e.created_at LIMIT ?`).bind(c.id, limit).all();
   const done = new Set();
-  let sent = 0;
+  let sent = 0, fails = 0;
   for (const u of results) {
+    if (fails >= 3) break; // the provider is refusing (for example a daily limit): stop, tomorrow's run retries
     const prog = (await env.DB.prepare("SELECT p.lesson_id FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = ? AND l.course_id = ?").bind(u.id, c.id).all()).results;
     done.clear(); prog.forEach((r) => done.add(r.lesson_id));
     const next = lessons.find((l) => !done.has(l.id));
@@ -123,9 +124,9 @@ export async function finishByPass(env, { now = Date.now(), limit = 300 } = {}) 
       finish_by: prettyDate(p.finishBy), free_until: p.freeUntil,
       link: next ? `${siteUrl(env)}/learn/${c.slug}/${next.id}` : `${siteUrl(env)}/courses/${c.slug}`,
     }, { dedupe: `ai7_finish_by:${u.id}:${c.id}` });
-    if (r === "sent") sent++;
+    if (r === "sent") { sent++; fails = 0; } else if (r === "failed") fails++;
   }
-  return { sent, candidates: results.length };
+  return { sent, candidates: results.length, stopped: fails >= 3 };
 }
 
 // ---------- the free guide for finishers ----------
