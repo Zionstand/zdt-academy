@@ -50,3 +50,7 @@ npm run migrate   # only when there is a new file in migrations/
 npx wrangler deploy
 ```
 Secrets (`PAYSTACK_SECRET_KEY`, `RESEND_API_KEY`) live in Cloudflare and are not touched by a deploy. Email setup is in `EMAIL.md`.
+
+## Tests
+
+`npm test` starts the worker locally (`wrangler dev --local` with a throwaway D1/R2 folder and a fake email API), seeds a few courses and runs `test/academy.test.mjs`: login cookie and CSRF, per-key rate limits, email opt-out and retries, certificate timing and quiz rounding, Paystack double delivery, admin roles, file rules (redirects, drafts, signatures, Range, R2 cleanup), public sign-up limits and leaks, flash messages, and bulk learner progress. It never touches Cloudflare. Takes about a minute.

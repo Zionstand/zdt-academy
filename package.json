@@ -6,7 +6,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "migrate": "wrangler d1 migrations apply zionstand-academy --remote",
-    "check": "wrangler deploy --dry-run --outdir .wrangler/dry"
+    "check": "wrangler deploy --dry-run --outdir .wrangler/dry",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
