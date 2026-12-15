@@ -11,6 +11,8 @@ import { render, csrf } from "./ui.js";
 import { sendTemplate, siteUrl, mailMode } from "./mail.js";
 import { storageReady, MAX_BYTES } from "./files.js";
 import { audit } from "./student.js";
+// Built-in copy of the guide (wrangler "Data" rule). An admin upload to R2 replaces it.
+import BUNDLED_GUIDE from "../assets/ai-starter-guide.pdf";
 
 // Overridable from wrangler vars without a code change.
 export const plan = (env) => ({
@@ -142,9 +144,10 @@ export async function guideDownload(env, ctx) {
       : `<h1 style="font-size:1.5rem">Finish the course to unlock this</h1><p class="muted" style="margin-top:8px">The AI Starter Guide is free for everyone who completes AI Literacy in 7 Days by ${esc(prettyDate(p.finishBy))}.</p><p style="margin-top:16px"><a class="btn" href="/courses/${esc(p.slug)}">Go to the course</a></p>`, 403);
   }
   const obj = storageReady(env) ? await env.FILES.get(GUIDE_KEY) : null;
-  if (!obj) return page(`<h1 style="font-size:1.5rem">Your guide is almost ready</h1><p class="muted" style="margin-top:8px">We are uploading the file. Please try this link again later today, or reply to your completion email and we will send it to you.</p>`, 503);
+  const pdf = obj ? obj.body : BUNDLED_GUIDE && BUNDLED_GUIDE.byteLength ? BUNDLED_GUIDE : null;
+  if (!pdf) return page(`<h1 style="font-size:1.5rem">Your guide is almost ready</h1><p class="muted" style="margin-top:8px">We are uploading the file. Please try this link again later today, or reply to your completion email and we will send it to you.</p>`, 503);
   if (!staff) ctx.wait(audit(env, u.id, "guide_downloaded", p.slug).catch(() => {}));
-  return new Response(obj.body, { headers: {
+  return new Response(pdf, { headers: {
     "content-type": "application/pdf", "content-disposition": "inline; filename=\"AI-Starter-Guide-for-Working-Professionals.pdf\"",
     "x-content-type-options": "nosniff", "cache-control": "private, no-store",
   } });
@@ -227,7 +230,7 @@ ${stage("Finished", n.finished, n.allLessons, "Certificate issued (lessons, quiz
     for (const r of em) { const a = agg[r.template] || (agg[r.template] = { sent: 0, failed: 0, skipped: 0, back: 0 }); a[r.status] = r.n; a.back += r.back || 0; }
     nudges = `<h2 style="font-size:1.4rem;margin:36px 0 6px">Nudge emails</h2><p class="small muted" style="margin-bottom:10px">"Came back" counts learners who completed a lesson or took a quiz within 48 hours of the email. Skipped means email was off, the learner opted out, or the template is turned off. Wording is editable in <a href="/admin/emails">Emails</a>.</p><table><tr><th>Email</th><th>Sent</th><th>Failed</th><th>Skipped</th><th>Came back in 48h</th></tr>${Object.keys(label).map((k) => { const a = agg[k] || { sent: 0, failed: 0, skipped: 0, back: 0 }; return `<tr><td>${k === "comeback" ? esc(label[k]) : `<a href="/admin/emails/${k}">${esc(label[k])}</a>`}</td><td>${a.sent}</td><td>${a.failed}</td><td>${a.skipped}</td><td>${k === "ai7_welcome" || k === "ai7_complete" ? '<span class="muted small">n/a</span>' : `${a.back} <span class="small muted">${pct(a.back, a.sent)}%</span>`}</td></tr>`; }).join("")}</table>`;
     const have = storageReady(env) ? await env.FILES.head(GUIDE_KEY).catch(() => null) : null;
-    guideBox = `<h2 style="font-size:1.4rem;margin:36px 0 6px">Free guide for finishers</h2><p class="small muted" style="margin-bottom:10px">Learners who finish by ${esc(prettyDate(p.finishBy))} get a link to <a href="${GUIDE_PATH}">${GUIDE_PATH}</a> in their completion email. Only they (and staff) can open it.</p><form method="post" action="/admin/funnel/guide" enctype="multipart/form-data" class="card">${csrf(ctx.session)}<p style="margin-bottom:10px">${have ? `<span class="pill free">uploaded</span> ${Math.round(have.size / 1024)} KB, ${esc(String(have.uploaded?.toISOString?.() || "").slice(0, 16).replace("T", " "))} UTC` : '<span class="pill paid">not uploaded yet</span> Finishers will see "almost ready" until you upload it.'}</p><label for="gf">${have ? "Replace the PDF" : "Upload the PDF"}</label><input id="gf" type="file" name="file" accept=".pdf,application/pdf" required><p style="margin-top:12px"><button class="btn sm" type="submit">Upload</button></p></form>`;
+    guideBox = `<h2 style="font-size:1.4rem;margin:36px 0 6px">Free guide for finishers</h2><p class="small muted" style="margin-bottom:10px">Learners who finish by ${esc(prettyDate(p.finishBy))} get a link to <a href="${GUIDE_PATH}">${GUIDE_PATH}</a> in their completion email. Only they (and staff) can open it.</p><form method="post" action="/admin/funnel/guide" enctype="multipart/form-data" class="card">${csrf(ctx.session)}<p style="margin-bottom:10px">${have ? `<span class="pill free">uploaded</span> ${Math.round(have.size / 1024)} KB, ${esc(String(have.uploaded?.toISOString?.() || "").slice(0, 16).replace("T", " "))} UTC` : `<span class="pill free">built-in copy</span> ${Math.round(BUNDLED_GUIDE.byteLength / 1024)} KB, shipped with the app. Upload a PDF only to replace it.`}</p><label for="gf">Replace the PDF (optional)</label><input id="gf" type="file" name="file" accept=".pdf,application/pdf" required><p style="margin-top:12px"><button class="btn sm" type="submit">Upload</button></p></form>`;
   }
 
   const picker = `<form method="get" action="/admin/funnel" class="row" style="margin:14px 0 4px;gap:10px;flex-wrap:wrap"><select name="course" aria-label="Course" style="width:auto">${courses.map((x) => `<option value="${x.id}" ${x.id === c.id ? "selected" : ""}>${esc(x.title)}</option>`).join("")}</select><label style="display:flex;gap:8px;align-items:center;margin:0;font-weight:500"><input type="checkbox" name="staff" value="1" ${staffToo ? "checked" : ""} style="width:auto"> Include staff accounts</label><button class="btn sec sm" type="submit">Show</button></form>`;
