@@ -198,6 +198,10 @@ export async function setupPost(request, env, ctx, reset) {
   if (!A.originOk(request)) return new Response("Forbidden", { status: 403 });
   const f = await request.formData();
   const token = String(f.get("token") || ""), pw = String(f.get("password") || ""), pw2 = String(f.get("password2") || "");
+  // Setup and reset links are random, but cap guessing and form spam per connection anyway.
+  const k = `${reset ? "rs" : "setup"}:${A.clientIp(request)}`;
+  if (await A.rateLimited(env.DB, k, 20, 3600)) return render({ ...ctx, status: 429, title: "Too many attempts", body: box(`<h1 style="font-size:1.6rem">Too many attempts</h1><p class="muted" style="margin-top:8px">Please try again in an hour.</p>`) });
+  await A.recordFailure(env.DB, k);
   const row = await A.findSetupToken(env.DB, token);
   if (!row) return render({ ...ctx, status: 410, title: "Link expired", body: box(`<h1 style="font-size:1.6rem">This link has expired</h1>`) });
   const isReset = row.role.startsWith("reset:");
@@ -229,15 +233,20 @@ export async function setupPost(request, env, ctx, reset) {
 
 export async function accountPage(env, ctx, flash) {
   const u = await env.DB.prepare("SELECT email_opt_out FROM users WHERE id = ?").bind(ctx.session.user.id).first();
+  const nameForm = `<form method="post" action="/account/name" class="card" style="margin-top:18px">${csrf(ctx.session)}<h2 style="font-size:1.2rem">Your name</h2><p class="small muted" style="margin:6px 0 4px">This is the name printed on certificates you earn from now on. Certificates already issued keep the name they were issued with.</p><label for="nm">Full name</label><input id="nm" type="text" name="name" value="${esc(ctx.session.user.name || "")}" maxlength="100" autocomplete="name" required><p style="margin-top:12px"><button class="btn sec" type="submit">Save name</button></p></form>`;
   const prefs = `<form method="post" action="/account/emails" class="card" style="margin-top:18px">${csrf(ctx.session)}<h2 style="font-size:1.2rem">Emails</h2><p class="small muted" style="margin:6px 0 4px">We always send account emails, such as receipts, password resets and your certificate.</p><label style="display:flex;gap:10px;align-items:flex-start;font-weight:400"><input type="checkbox" name="reminders" value="1" ${u && u.email_opt_out ? "" : "checked"} style="width:auto;margin-top:5px"> <span>Send me lesson reminders and news about my courses</span></label><p style="margin-top:14px"><button class="btn sec" type="submit">Save email settings</button></p></form>`;
-  return render({ ...ctx, title: "Account | Zionstand Academy", robots: "noindex", flash, body: `<section class="section"><div class="wrap" style="max-width:520px"><h1 style="font-size:1.8rem">Account</h1><p class="muted">${esc(ctx.session.user.email)}</p>${prefs}<form method="post" action="/account" class="card" style="margin-top:18px"><h2 style="font-size:1.2rem">Change password</h2>${csrf(ctx.session)}<label for="c">Current password</label><input id="c" type="password" name="current" autocomplete="current-password" required><label for="n">New password (10 characters or more)</label><input id="n" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="n2">Repeat new password</label><input id="n2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:18px"><button class="btn" type="submit">Change password</button></p></form></div></section>` });
+  return render({ ...ctx, title: "Account | Zionstand Academy", robots: "noindex", flash, body: `<section class="section"><div class="wrap" style="max-width:520px"><h1 style="font-size:1.8rem">Account</h1><p class="muted">${esc(ctx.session.user.email)}</p>${nameForm}${prefs}<form method="post" action="/account" class="card" style="margin-top:18px"><h2 style="font-size:1.2rem">Change password</h2>${csrf(ctx.session)}<label for="c">Current password</label><input id="c" type="password" name="current" autocomplete="current-password" required><label for="n">New password (10 characters or more)</label><input id="n" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="n2">Repeat new password</label><input id="n2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:18px"><button class="btn" type="submit">Change password</button></p></form></div></section>` });
 }
 
 export async function accountPost(env, ctx, f, request) {
   const u = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(ctx.session.user.id).first();
   const pw = String(f.get("password") || "");
   const err = (m) => redirect(`/account?err=${encodeURIComponent(m)}`);
-  if (!(await A.verifyPassword(String(f.get("current") || ""), u))) return err("Current password is not right.");
+  // Password guesses from a stolen session are capped like logins.
+  const k = `acct:${u.id}`;
+  if (await A.rateLimited(env.DB, k, 6)) return err("Too many attempts. Wait 15 minutes and try again.");
+  if (!(await A.verifyPassword(String(f.get("current") || ""), u))) { await A.recordFailure(env.DB, k); return err("Current password is not right."); }
+  await A.clearFailures(env.DB, k);
   const prob = A.passwordProblem(pw);
   if (prob) return err(prob);
   if (pw !== String(f.get("password2") || "")) return err("The two new passwords do not match.");
@@ -245,6 +254,14 @@ export async function accountPost(env, ctx, f, request) {
   await env.DB.prepare("UPDATE users SET pw_hash=?, pw_salt=?, iterations=? WHERE id=?").bind(h.hash, h.salt, h.iterations, u.id).run();
   await env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").bind(u.id, await A.sha256(A.parseCookies(request)[A.COOKIE] || "")).run();
   return redirect("/account?ok=" + encodeURIComponent("Password changed. Other sessions were signed out."));
+}
+
+export async function namePost(env, ctx, f) {
+  const name = String(f.get("name") || "").replace(/[\u0000-\u001f\u007f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 100);
+  if (!name) return redirect("/account?err=" + encodeURIComponent("Enter your name."));
+  await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(name, ctx.session.user.id).run();
+  await audit(env, ctx.session.user.id, "name_changed", name);
+  return redirect("/account?ok=" + encodeURIComponent("Name saved. New certificates will use it."));
 }
 
 export async function emailPrefsPost(env, ctx, f) {

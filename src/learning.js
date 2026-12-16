@@ -58,9 +58,15 @@ export async function courseStatus(env, userId, courseId) {
     env.DB.prepare("SELECT a.module_id, MAX(CAST(ROUND(a.score * 100.0 / a.total) AS INTEGER)) AS best FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE a.user_id = ? AND m.course_id = ? AND a.total > 0 GROUP BY a.module_id").bind(userId, courseId).all(),
     env.DB.prepare("SELECT s.module_id, s.status FROM submissions s JOIN modules m ON m.id = s.module_id WHERE s.user_id = ? AND m.course_id = ?").bind(userId, courseId).all(),
   ]);
-  const bestBy = new Map(best.results.map((r) => [r.module_id, r.best]));
-  const subBy = new Map(subs.results.map((r) => [r.module_id, r.status]));
-  const modules = mods.results.map((m) => {
+  return statusFrom(mods.results, lessons.n, done.n, best.results, subs.results);
+}
+
+// The same rules as courseStatus, from rows already loaded (used per learner by courseStatus, in bulk by learnerRows).
+function statusFrom(mods, lessonsN, doneN, bestRows, subRows) {
+  const lessons = { n: lessonsN }, done = { n: doneN };
+  const bestBy = new Map(bestRows.map((r) => [r.module_id, r.best]));
+  const subBy = new Map(subRows.map((r) => [r.module_id, r.status]));
+  const modules = mods.map((m) => {
     const b = bestBy.has(m.id) ? bestBy.get(m.id) : null;
     const quizOk = !m.qn || (b !== null && b >= m.pass_mark);
     const sub = subBy.get(m.id) || "";
@@ -220,9 +226,18 @@ async function learnerRows(env, courseId) {
       (SELECT code FROM certificates ce WHERE ce.user_id = u.id AND ce.course_id = e.course_id) AS cert
      FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.course_id = ? ORDER BY e.created_at DESC LIMIT 1000`,
   ).bind(courseId).all();
-  const rows = [];
-  for (const p of people) rows.push({ ...p, st: await courseStatus(env, p.id, courseId) });
-  return rows;
+  // Four grouped queries for every learner at once, instead of five queries per learner.
+  const [mods, lessons, done, best, subs] = await Promise.all([
+    env.DB.prepare("SELECT m.id, m.title, m.pass_mark, m.assignment_md != '' AS has_assign, (SELECT COUNT(*) FROM quiz_questions q WHERE q.module_id = m.id) AS qn FROM modules m WHERE m.course_id = ? ORDER BY m.position, m.id").bind(courseId).all(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM lessons WHERE course_id = ?").bind(courseId).first(),
+    env.DB.prepare("SELECT p.user_id, COUNT(*) AS n FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE l.course_id = ? GROUP BY p.user_id").bind(courseId).all(),
+    env.DB.prepare("SELECT a.user_id, a.module_id, MAX(CAST(ROUND(a.score * 100.0 / a.total) AS INTEGER)) AS best FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE m.course_id = ? AND a.total > 0 GROUP BY a.user_id, a.module_id").bind(courseId).all(),
+    env.DB.prepare("SELECT s.user_id, s.module_id, s.status FROM submissions s JOIN modules m ON m.id = s.module_id WHERE m.course_id = ?").bind(courseId).all(),
+  ]);
+  const doneBy = new Map(done.results.map((r) => [r.user_id, r.n]));
+  const group = (rows) => { const g = new Map(); for (const r of rows) { if (!g.has(r.user_id)) g.set(r.user_id, []); g.get(r.user_id).push(r); } return g; };
+  const bestBy = group(best.results), subBy = group(subs.results);
+  return people.map((p) => ({ ...p, st: statusFrom(mods.results, lessons.n, doneBy.get(p.id) || 0, bestBy.get(p.id) || [], subBy.get(p.id) || []) }));
 }
 
 export async function progressIndex(env, ctx, subnav) {
@@ -268,11 +283,15 @@ export async function reviewSave(env, ctx, f) {
   const feedback = String(f.get("feedback_md") || "").trim().slice(0, 10000);
   await env.DB.prepare("UPDATE submissions SET status = ?, feedback_md = ?, reviewed_at = datetime('now') WHERE id = ?").bind(status, feedback, id).run();
   await audit(env, ctx.session.user.id, "submission_reviewed", `${id}: ${status}`);
-  const s = await env.DB.prepare("SELECT s.module_id, u.id, u.email, u.name, m.title AS module_title, c.title AS course_title, c.slug FROM submissions s JOIN users u ON u.id = s.user_id JOIN modules m ON m.id = s.module_id JOIN courses c ON c.id = m.course_id WHERE s.id = ?").bind(id).first();
+  const s = await env.DB.prepare("SELECT s.module_id, u.id, u.email, u.name, m.title AS module_title, c.id AS course_id, c.title AS course_title, c.slug FROM submissions s JOIN users u ON u.id = s.user_id JOIN modules m ON m.id = s.module_id JOIN courses c ON c.id = m.course_id WHERE s.id = ?").bind(id).first();
   if (s) {
     const p = sendTemplate(env, "assignment_feedback", { id: s.id, email: s.email, name: s.name }, { course: s.course_title, module: s.module_title, result: status === "passed" ? "Passed" : "Needs a little more work", feedback: feedback ? `Feedback from your instructor:\n\n${feedback}` : "", link: `${siteUrl(env)}/learn/${s.slug}/m/${s.module_id}` });
     if (ctx.wait) ctx.wait(p); else await p;
-    if (status === "passed") await checkBadges(env, { id: s.id, email: s.email, name: s.name });
+    if (status === "passed") {
+      // Passing a piece of work that was sent back can be the last step: issue the certificate now.
+      await certificateFor(env, { id: s.id, email: s.email, name: s.name }, { id: s.course_id, title: s.course_title, slug: s.slug });
+      await checkBadges(env, { id: s.id, email: s.email, name: s.name });
+    }
   }
   return back(`/admin/reviews?status=${show}`, status === "passed" ? "Marked as passed." : "Sent back with your feedback.");
 }
