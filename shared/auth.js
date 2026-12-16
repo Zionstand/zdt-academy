@@ -51,10 +51,14 @@ export async function dummyVerify(password) {
   await verifyPassword(password, { pw_hash: dummy.hash, pw_salt: dummy.salt, iterations: dummy.iterations });
 }
 
+const WEAK_PASSWORDS = new Set(["password123", "password1234", "1234567890", "0123456789", "qwerty1234", "qwertyuiop", "admin12345", "letmein123", "welcome123", "iloveyou12", "abcdefghij", "zionstand1", "zionstand123"]);
+
 export function passwordProblem(pw) {
   if (typeof pw !== "string" || pw.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters.`;
   if (pw.length > 200) return "Password is too long.";
   if (/^(.)\1+$/.test(pw)) return "Choose a less repetitive password.";
+  const norm = pw.trim().toLowerCase();
+  if (WEAK_PASSWORDS.has(norm) || WEAK_PASSWORDS.has(norm.replace(/[^a-z0-9]/g, ""))) return "Choose a less common password.";
   return "";
 }
 
@@ -147,4 +151,22 @@ export async function consumeSetupToken(db, token) {
 }
 
 export const emailOk = (e) => typeof e === "string" && e.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
-export const clientIp = (request) => request.headers.get("cf-connecting-ip") || "unknown";
+
+// Normalize IPv6 addresses to their /64 prefix so callers cannot rotate /128 host addresses to bypass IP rate limits.
+export function normalizeIp(raw) {
+  const ip = String(raw || "").trim().split("%")[0].toLowerCase();
+  if (!ip) return "unknown";
+  if (!ip.includes(":")) return ip;
+  const v4m = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4m) return v4m[1];
+  const parts = ip.split("::");
+  if (parts.length > 2) return ip;
+  const left = parts[0] ? parts[0].split(":").filter(Boolean) : [];
+  const right = parts[1] ? parts[1].split(":").filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if (missing < 0) return ip;
+  const full = [...left, ...Array(missing).fill("0"), ...right].slice(0, 8);
+  return full.slice(0, 4).map((g) => g.padStart(4, "0")).join(":") + "::/64";
+}
+
+export const clientIp = (request) => normalizeIp(request.headers.get("cf-connecting-ip"));

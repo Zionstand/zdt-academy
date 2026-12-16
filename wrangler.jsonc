@@ -7,9 +7,8 @@
   // Every other path runs the Worker first. Cache headers for /assets/* are in public/_headers (one year, immutable);
   // URLs carry ?v=<hash> from src/design/asset-version.js (npm run assets).
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/*", "!/assets/*"] },
-  // Set to false once academy.zionstand.com is confirmed as the only way in (the *.workers.dev URL bypasses
-  // anything set on the custom domain, such as Cloudflare Access on /admin/*).
-  "workers_dev": true,
+  // Disabled so all production traffic goes through academy.zionstand.com (keeping Cloudflare Access / WAF rules enforced).
+  "workers_dev": false,
   "d1_databases": [{ "binding": "DB", "database_name": "zionstand-academy", "database_id": "adb2149b-7957-476f-9b74-1376d3f1f05e", "migrations_dir": "migrations" }],
   // Daily lesson reminders at 07:00 UTC (08:00 in Lagos).
   // Uploaded lesson images, downloads, course resources and covers (see FILES.md).

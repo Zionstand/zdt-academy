@@ -14,10 +14,10 @@ export function csp(n, formHosts = "") {
 
 export const csrf = (s) => `<input type="hidden" name="_csrf" value="${esc(s.csrf)}">`;
 
-export function render({ title, body, session, n, path = "", desc = "Courses, mentorship, events and corporate training in digital technology from Zionstand Academy.", script = "", status = 200, flash = null, robots = "", formHosts = "", extraCss = "", og = null, bodyClass = "" }) {
+export function render({ title, body, session, n, path = "", desc = "Courses, mentorship, events and corporate training in digital technology from Zionstand Academy.", script = "", status = 200, flash = null, robots = "", formHosts = "", extraCss = "", og = null, bodyClass = "", headers = {} }) {
   const f = flash ? `<div class="wrap flash-wrap"><div class="flash ${flash.type === "ok" ? "ok" : "err"}" role="status">${esc(flash.text)}</div></div>` : "";
   const html = `<!doctype html><html lang="en" class="no-js"><head>${head({ title, desc, robots, og, n, extraCss })}</head><body${bodyClass ? ` class="${esc(bodyClass)}"` : ""}>${header({ session, path, csrfField: session ? csrf(session) : "" })}<main id="main">${f}${body}</main>${footer()}<script nonce="${n}">${CONFIRM_JS}${script}</script></body></html>`;
-  return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts) });
+  return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts), ...headers });
 }
 
 // Convert a pasted video link into a safe embed. Only YouTube, Vimeo, Cloudflare Stream and direct video files.

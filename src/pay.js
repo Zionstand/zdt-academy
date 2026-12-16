@@ -58,8 +58,10 @@ export async function checkout(request, env, ctx, slug) {
       callback_url: `${new URL(request.url).origin}/payment/callback`,
       metadata: { course: c.slug, user_id: uid, cancel_action: `${new URL(request.url).origin}/courses/${c.slug}` },
     });
-    if (!/^https:\/\/|^http:\/\/localhost/.test(data.authorization_url || "")) throw new Error("bad authorization_url");
-    return redirect(data.authorization_url);
+    const allowLocal = /^http:\/\/localhost/.test(env.PAYSTACK_API || "");
+    const authUrl = String(data.authorization_url || "");
+    if (!authUrl.startsWith("https://checkout.paystack.com/") && !(allowLocal && authUrl.startsWith("http://localhost"))) throw new Error("bad authorization_url");
+    return redirect(authUrl);
   } catch (e) {
     console.error("checkout failed", e?.message);
     await env.DB.prepare("UPDATE orders SET status='failed', note=? WHERE reference=? AND status='pending'").bind("init_failed", reference).run();
@@ -104,18 +106,25 @@ export async function fulfil(env, reference, tx) {
 // ---------- callback: where Paystack sends the buyer back ----------
 // The buyer arrives from another site. The Lax login cookie is sent on this GET, but we do not rely on it:
 // verify with Paystack directly and answer with a page (not a redirect). The Continue link is a same-site click.
-export async function callback(env, ctx, url) {
+export async function callback(env, ctx, url, request = null) {
   const ref = (url.searchParams.get("reference") || url.searchParams.get("trxref") || "").slice(0, 80);
   const page = (title, msg, link, linkText, extra = "") =>
     render({ ...ctx, session: ctx.session, title: `${title} | Zionstand Academy`, robots: "noindex", body: `<section class="section"><div class="wrap" style="max-width:560px;text-align:center"><h1 style="font-size:2rem">${esc(title)}</h1><p class="muted" style="margin:12px 0 22px">${msg}</p><a class="btn" href="${esc(link)}">${esc(linkText)}</a>${extra}</div></section>`, status: 200 });
   if (!/^zs_[\w-]{10,60}$/.test(ref) || !payEnabled(env)) return page("Payment", "We could not find that payment.", "/", "Browse courses");
   const o = await env.DB.prepare("SELECT o.status, o.course_title, c.slug FROM orders o LEFT JOIN courses c ON c.id = o.course_id WHERE o.reference = ?").bind(ref).first();
   if (!o) return page("Payment", "We could not find that payment.", "/", "Browse courses");
-  let outcome;
-  try { outcome = await fulfil(env, ref, await paystack(env, "GET", `/transaction/verify/${encodeURIComponent(ref)}`)); }
-  catch (e) { console.error("verify failed", e?.message); outcome = { result: "pending" }; }
   const course = o.slug ? `/courses/${o.slug}` : "/dashboard";
   const refresh = `<meta http-equiv="refresh" content="3;url=${esc(course)}">`;
+  let outcome;
+  if (o.status === "paid") {
+    outcome = { result: "already" };
+  } else {
+    const rlKey = request ? `cb:${A.clientIp(request)}` : "";
+    if (rlKey && (await A.rateLimited(env.DB, rlKey, 20, 3600))) return page("Confirming your payment", "Too many status checks right now. Your access opens automatically once your bank confirms.", course, "Back to the course");
+    if (rlKey) await A.recordFailure(env.DB, rlKey);
+    try { outcome = await fulfil(env, ref, await paystack(env, "GET", `/transaction/verify/${encodeURIComponent(ref)}`)); }
+    catch (e) { console.error("verify failed", e?.message); outcome = { result: "pending" }; }
+  }
   if (outcome.result === "paid" || outcome.result === "already") {
     return addRefresh(refresh)(page("Payment received", `You now have access to <b>${esc(o.course_title)}</b>. Taking you to the course.`, course, "Start learning"));
   }
@@ -144,10 +153,31 @@ export async function webhook(request, env) {
   if (!(await signatureValid(env.PAYSTACK_SECRET_KEY, raw, request.headers.get("x-paystack-signature")))) return new Response("Invalid signature", { status: 401 });
   let evt;
   try { evt = JSON.parse(raw); } catch { return new Response("Bad request", { status: 400 }); }
-  // Only act on successful charges; acknowledge everything else so Paystack does not retry.
+  // Act on successful charges, refunds, and disputes; acknowledge everything else so Paystack does not retry.
   if (evt?.event === "charge.success" && evt.data?.reference) {
     try { await fulfil(env, String(evt.data.reference), evt.data); }
     catch (e) { console.error("webhook fulfil failed", e?.message); return new Response("Retry", { status: 500 }); }
+  } else if (evt?.event === "refund.processed") {
+    const ref = String(evt.data?.transaction_reference || evt.data?.reference || "");
+    if (ref) {
+      const o = await env.DB.prepare("SELECT user_id, course_id, course_title FROM orders WHERE reference = ?").bind(ref).first();
+      if (o) {
+        await env.DB.batch([
+          env.DB.prepare("UPDATE orders SET note='refunded' WHERE reference = ?").bind(ref),
+          env.DB.prepare("DELETE FROM enrollments WHERE user_id = ? AND course_id = ? AND source = 'paid'").bind(o.user_id, o.course_id),
+        ]);
+        await audit(env, o.user_id, "payment_refunded", `${ref} ${o.course_title}`);
+      }
+    }
+  } else if (evt?.event === "charge.dispute.create") {
+    const ref = String(evt.data?.transaction?.reference || evt.data?.reference || "");
+    if (ref) {
+      const o = await env.DB.prepare("SELECT user_id, course_title FROM orders WHERE reference = ?").bind(ref).first();
+      if (o) {
+        await env.DB.prepare("UPDATE orders SET note='disputed' WHERE reference = ?").bind(ref).run();
+        await audit(env, o.user_id, "payment_disputed", `${ref} ${o.course_title}`);
+      }
+    }
   }
   return new Response("ok", { status: 200 });
 }

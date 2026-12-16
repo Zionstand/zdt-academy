@@ -145,8 +145,9 @@ export async function guideDownload(env, ctx) {
   if (!obj) return page(`<h1 style="font-size:1.5rem">Your guide is almost ready</h1><p class="muted" style="margin-top:8px">We are uploading the file. Please try this link again later today, or reply to your completion email and we will send it to you.</p>`, 503);
   if (!staff) ctx.wait(audit(env, u.id, "guide_downloaded", p.slug).catch(() => {}));
   return new Response(obj.body, { headers: {
-    "content-type": "application/pdf", "content-disposition": "inline; filename=\"AI-Starter-Guide-for-Working-Professionals.pdf\"",
-    "x-content-type-options": "nosniff", "cache-control": "private, no-store",
+    "content-type": "application/pdf", "content-disposition": "attachment; filename=\"AI-Starter-Guide-for-Working-Professionals.pdf\"",
+    "x-content-type-options": "nosniff", "x-frame-options": "DENY", "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+    "cache-control": "private, no-store",
   } });
 }
 

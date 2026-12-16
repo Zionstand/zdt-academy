@@ -16,7 +16,15 @@ import { trackCode, CHECK, LOCK } from "./design/art.js";
 import { LAUNCH, trackFor, daysLeft } from "./catalog.js";
 
 const isStaff = (s) => !!s && (s.user.role === "admin" || s.user.role === "instructor");
-const safeNext = (n) => (typeof n === "string" && /^\/[^/\\]/.test(n) ? n : "/dashboard");
+// Only same-site paths, with flash query params stripped so external login/signup links cannot inject banners.
+const safeNext = (n) => {
+  if (typeof n !== "string" || !/^\/[^/\\]/.test(n)) return "/dashboard";
+  try {
+    const u = new URL(n, "https://x.invalid");
+    u.searchParams.delete("ok"); u.searchParams.delete("err");
+    return u.pathname + u.search + u.hash;
+  } catch { return "/dashboard"; }
+};
 const iters = (env) => Number(env.AUTH_ITERATIONS) || A.DEFAULT_ITERATIONS;
 export const audit = (env, uid, action, detail = "") => env.DB.prepare("INSERT INTO audit (user_id, action, detail) VALUES (?, ?, ?)").bind(uid, action, String(detail).slice(0, 300)).run().catch(() => {});
 const noCookie = (res) => res;
@@ -207,13 +215,16 @@ export async function signupPost(request, env, ctx) {
   return redirect(next, 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id)) });
 }
 
-export async function setupGet(env, ctx, url, reset) {
+export async function setupGet(request, env, ctx, url, reset) {
+  const k = `sg:${A.clientIp(request)}`;
+  if (await A.rateLimited(env.DB, k, 30, 3600)) return render({ ...ctx, status: 429, title: "Too many attempts", robots: "noindex", headers: { "referrer-policy": "no-referrer" }, body: box(`<h1 style="font-size:1.6rem">Too many attempts</h1><p class="muted" style="margin-top:8px">Please try again in an hour.</p>`) });
+  await A.recordFailure(env.DB, k);
   const row = await A.findSetupToken(env.DB, url.searchParams.get("token") || "");
-  if (!row) return render({ ...ctx, status: 410, title: "Link expired", robots: "noindex", body: box(`<h1 style="font-size:1.6rem">This link has expired</h1><p class="muted" style="margin-top:8px">Links work once and last 24 hours. Ask for a new one.</p>`) });
+  if (!row) return render({ ...ctx, status: 410, title: "Link expired", robots: "noindex", headers: { "referrer-policy": "no-referrer" }, body: box(`<h1 style="font-size:1.6rem">This link has expired</h1><p class="muted" style="margin-top:8px">Links work once and last 24 hours. Ask for a new one.</p>`) });
   return setupForm(ctx, url.searchParams.get("token"), reset);
 }
 function setupForm(ctx, token, reset, msg = "", v = {}) {
-  return render({ ...ctx, status: msg ? 400 : 200, title: reset ? "Set a new password" : "Create your account", robots: "noindex", body: box(`<h1 style="font-size:1.6rem">${reset ? "Set a new password" : "Create your staff account"}</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="${reset ? "/reset" : "/setup"}"><input type="hidden" name="token" value="${esc(token)}">${reset ? "" : `<label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required>`}<label for="p">New password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="p2">Repeat password</label><input id="p2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:20px"><button class="btn" type="submit">${reset ? "Save password" : "Create account"}</button></p></form>`) });
+  return render({ ...ctx, status: msg ? 400 : 200, title: reset ? "Set a new password" : "Create your account", robots: "noindex", headers: { "referrer-policy": "no-referrer" }, body: box(`<h1 style="font-size:1.6rem">${reset ? "Set a new password" : "Create your staff account"}</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="${reset ? "/reset" : "/setup"}"><input type="hidden" name="token" value="${esc(token)}">${reset ? "" : `<label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required>`}<label for="p">New password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="p2">Repeat password</label><input id="p2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:20px"><button class="btn" type="submit">${reset ? "Save password" : "Create account"}</button></p></form>`) });
 }
 
 export async function setupPost(request, env, ctx, reset) {
@@ -274,8 +285,11 @@ export async function accountPost(env, ctx, f, request) {
   if (pw !== String(f.get("password2") || "")) return err("The two new passwords do not match.");
   const h = await A.hashPassword(pw, iters(env));
   await env.DB.prepare("UPDATE users SET pw_hash=?, pw_salt=?, iterations=? WHERE id=?").bind(h.hash, h.salt, h.iterations, u.id).run();
-  await env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").bind(u.id, await A.sha256(A.parseCookies(request)[A.COOKIE] || "")).run();
-  return redirect("/account?ok=" + encodeURIComponent("Password changed. Other sessions were signed out."));
+  // Rotate the current session as well as signing out every other session, and record the change in audit.
+  await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(u.id).run();
+  const fresh = await A.createSession(env.DB, u.id);
+  await audit(env, u.id, "password_changed");
+  return redirect("/account?ok=" + encodeURIComponent("Password changed. Other sessions were signed out."), 303, { "set-cookie": A.sessionCookie(fresh) });
 }
 
 export async function namePost(env, ctx, f) {

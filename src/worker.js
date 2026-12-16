@@ -57,6 +57,14 @@ function withFlash(request, res) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
 }
 
+// Cap POST body sizes before parsing formData/json/text so oversized bodies cannot exhaust the 128 MB isolate.
+function maxBodyBytes(path) {
+  if (path === "/admin/files/upload" || path === "/admin/funnel/guide") return 55 * 1024 * 1024;
+  if (path === "/webhooks/paystack") return 100 * 1024;
+  if (path.startsWith("/admin/")) return 512 * 1024;
+  return 64 * 1024;
+}
+
 const app = {
   async fetch(request, env, exec) {
     return withFlash(request, await app.handle(request, env, exec));
@@ -95,12 +103,12 @@ const app = {
         if ((m = path.match(/^\/learners\/([a-z0-9]{6,12})$/))) return B.publicProfile(env, ctx, m[1]);
         if (path === "/login") return session ? redirect("/dashboard") : S.loginPage(ctx, { next: url.searchParams.get("next") || "" });
         if (path === "/signup") return session ? redirect("/dashboard") : S.signupPage(ctx, { next: url.searchParams.get("next") || "" });
-        if (path === "/setup") return S.setupGet(env, ctx, url, false);
-        if (path === "/reset") return S.setupGet(env, ctx, url, true);
+        if (path === "/setup") return S.setupGet(request, env, ctx, url, false);
+        if (path === "/reset") return S.setupGet(request, env, ctx, url, true);
         if (path === "/forgot") return session ? redirect("/account") : S.forgotPage(env, ctx);
         if (path === "/email/off") return emailOff(env, ctx, url, false);
         if (path === "/rewards/starter-guide") return N.guideDownload(env, ctx);
-        if (path === "/payment/callback") return P.callback(env, ctx, url);
+        if (path === "/payment/callback") return P.callback(env, ctx, url, request);
         if (path === "/orders" && session) return P.myOrders(env, ctx);
         if (!session) return path === "/badges" || path === "/dashboard" || path === "/orders" || path === "/account" || path.startsWith("/admin") ? needLogin() : S.notFound(ctx);
         if (path === "/dashboard") return S.dashboard(env, ctx);
@@ -111,6 +119,8 @@ const app = {
       }
 
       if (method === "POST") {
+        const cl = Number(request.headers.get("content-length") || 0);
+        if (Number.isFinite(cl) && cl > maxBodyBytes(path)) return text("Request too large", 413);
         if (path === "/login") return S.loginPost(request, env, ctx);
         if (path === "/signup") return S.signupPost(request, env, ctx);
         if (path === "/setup") return S.setupPost(request, env, ctx, false);
@@ -178,7 +188,7 @@ function errorPage() {
 
 async function emailOff(env, ctx, url, post) {
   const id = url.searchParams.get("u") || "", t = url.searchParams.get("t") || "";
-  const box = (h) => render({ ...ctx, title: "Email settings | Zionstand Academy", robots: "noindex", body: `<div class="authbox"><div class="card">${h}</div></div>` });
+  const box = (h) => render({ ...ctx, title: "Email settings | Zionstand Academy", robots: "noindex", headers: { "referrer-policy": "no-referrer" }, body: `<div class="authbox"><div class="card">${h}</div></div>` });
   if (post) {
     const u = await M.optOutUser(env, id, t);
     if (!u) return text("This link is not valid.", 400);

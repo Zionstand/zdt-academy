@@ -158,7 +158,8 @@ export async function workshopPost(request, env, ctx, url) {
   // Optional: forward to an automation (for example Make or a Google Sheet) that sends confirmation and reminder emails.
   if (env.LEAD_WEBHOOK) {
     const rec = { kind: "workshop", event: EVENT.id, email: vals.email, name: vals.name, phone: vals.phone, role: vals.role, task: vals.task, source: vals.src, at };
-    ctx.wait(fetch(env.LEAD_WEBHOOK, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(rec) }).catch((e) => console.error("workshop webhook", e?.message)));
+    const headers = { "content-type": "application/json", ...(env.LEAD_WEBHOOK_SECRET ? { authorization: `Bearer ${env.LEAD_WEBHOOK_SECRET}` } : {}) };
+    ctx.wait(fetch(env.LEAD_WEBHOOK, { method: "POST", headers, body: JSON.stringify(rec), signal: AbortSignal.timeout(10000) }).catch((e) => console.error("workshop webhook", e?.message)));
   }
   ctx.wait(sendWorkshopEmails(env, vals));
   return thanksPage(env, ctx, vals.name);
@@ -245,6 +246,6 @@ export async function workshopCsv(env) {
   const head = ["first_name", "email", "whatsapp", "role", "task", "source", "registered_utc"];
   const body = list.map((r) => [r.name, r.email, r.phone, r.role, r.task, r.source, r.created_at].map(csvCell).join(","));
   return new Response("\uFEFF" + [head.join(","), ...body].join("\r\n") + "\r\n", {
-    headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${EVENT.id}-registrations.csv"`, "cache-control": "no-store", "x-robots-tag": "noindex" },
+    headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${EVENT.id}-registrations.csv"`, "cache-control": "no-store", "x-content-type-options": "nosniff", "x-robots-tag": "noindex" },
   });
 }

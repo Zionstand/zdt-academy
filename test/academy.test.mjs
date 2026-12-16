@@ -8,8 +8,11 @@ import { createServer } from "node:http";
 import { createHash, createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const WIN = process.platform === "win32";
+const WRANGLER = join(ROOT, "node_modules", "wrangler", "bin", "wrangler.js");
 const STATE = mkdtempSync(join(tmpdir(), "zdt-test-"));
 const PORT = 8790 + Math.floor(Math.random() * 100);
 const B = `http://127.0.0.1:${PORT}`;
@@ -18,7 +21,7 @@ const PW = "Str0ng-pass-123!";
 let dev, mail, mailMode = "fail";
 const sentMail = [];
 
-const wr = (args) => execFileSync("npx", ["wrangler", ...args], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } });
+const wr = (args) => execFileSync(process.execPath, [WRANGLER, ...args], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } });
 const sql = (command) => JSON.parse(wr(["d1", "execute", "zionstand-academy", "--local", "--persist-to", STATE, "--json", "--command", command]))[0].results;
 const h64 = (t) => createHash("sha256").update(t).digest("base64url");
 
@@ -54,14 +57,17 @@ before(async () => {
   writeFileSync(join(STATE, "seed.sql"), SEED);
   wr(["d1", "execute", "zionstand-academy", "--local", "--persist-to", STATE, "--file", join(STATE, "seed.sql")]);
   const vars = { RESEND_API_KEY: "re_local", RESEND_API: `http://127.0.0.1:${mailPort}`, WORKSHOP_JOIN_URL: "https://zoom.us/j/WSSECRET", PAYSTACK_SECRET_KEY: PAYSTACK };
-  dev = spawn("npx", ["wrangler", "dev", "--local", "--persist-to", STATE, "--port", String(PORT), "--ip", "127.0.0.1", ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])], { cwd: ROOT, stdio: "ignore", env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, detached: true });
+  dev = spawn(process.execPath, [WRANGLER, "dev", "--local", "--persist-to", STATE, "--port", String(PORT), "--ip", "127.0.0.1", ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])], { cwd: ROOT, stdio: "ignore", env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, detached: !WIN });
   await waitReady();
 });
 
 after(() => {
-  try { process.kill(-dev.pid); } catch {}
+  try {
+    if (WIN) execFileSync("taskkill", ["/pid", String(dev.pid), "/T", "/F"], { stdio: "ignore" });
+    else process.kill(-dev.pid);
+  } catch {}
   mail?.close();
-  rmSync(STATE, { recursive: true, force: true });
+  try { rmSync(STATE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
 });
 
 // ---------- small HTTP helpers ----------
@@ -286,4 +292,93 @@ test("9. redesign: assets are versioned and cached, pages keep the strict script
   assert.equal(css.status, 200);
   assert.match(css.headers.get("cache-control") || "", /immutable/);
   assert.ok(!(await (await get("/workshop")).text()).includes("WSSECRET"), "workshop page still never shows the join link");
+});
+
+test("10. dec-16 security audit fixes: RBAC, PDF isolation, flash strip, MD img, body cap, IPv6/honeypot, HSTS, pw rotation, refund webhook", async () => {
+  const ti = await csrfFor("/admin/courses", inst);
+  const ta = await csrfFor("/admin/courses", admin);
+
+  // H1: instructor cannot zero out paid course price or delete published modules/lessons, and does not see learner PII
+  await post("/admin/courses/save", { _csrf: ti, id: "3", title: "Paid", slug: "paid", level: "Beginner", price_ngn: "0", status: "published" }, { cookie: inst });
+  assert.equal(sql("SELECT price_ngn FROM courses WHERE id = 3")[0].price_ngn, 5000);
+  await post("/admin/modules/delete", { _csrf: ti, id: "1", course_id: "1" }, { cookie: inst });
+  assert.equal(sql("SELECT COUNT(*) AS n FROM modules WHERE id = 1")[0].n, 1);
+  await post("/admin/lessons/delete", { _csrf: ti, id: "1", course_id: "1" }, { cookie: inst });
+  assert.equal(sql("SELECT COUNT(*) AS n FROM lessons WHERE id = 1")[0].n, 1);
+  for (const p of ["/admin/courses/1", "/admin/courses/1/progress", "/admin/events/1"]) {
+    const html = await (await get(p, inst)).text();
+    assert.ok(!html.includes("ada@x.io") && !html.includes("cy@x.io"), `instructor should not see emails on ${p}`);
+  }
+
+  // H3: PDF download served as attachment with X-Frame-Options: DENY and CSP without sandbox
+  const fd = new FormData(); fd.set("_csrf", ta); fd.set("kind", "download"); fd.set("course_id", "1"); fd.set("visibility", "public");
+  fd.set("file", new Blob([new TextEncoder().encode("%PDF-1.4 audit")]), "audit.pdf");
+  const pdf = await (await fetch(B + "/admin/files/upload", { method: "POST", body: fd, headers: { origin: B, cookie: admin, accept: "application/json" } })).json();
+  const pr = await get(pdf.url);
+  assert.equal(pr.status, 200);
+  assert.match(pr.headers.get("content-disposition") || "", /^attachment;/);
+  assert.equal(pr.headers.get("x-frame-options"), "DENY");
+  assert.equal(pr.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'none'");
+
+  // M1: flash banner spoofing via ?next=...%3Fok=FAKE is stripped
+  const lr = await post("/login", { email: "bob@x.io", password: PW, next: "/dashboard?ok=FAKE%20BANNER" });
+  assert.equal(lr.status, 303);
+  assert.equal(lr.headers.get("location"), "/dashboard");
+  assert.ok(!(lr.headers.get("set-cookie") || "").includes("__Host-flash="), "login next must not forge flash cookie");
+
+  // M2: student Markdown external images are not rendered in /admin/reviews
+  const tada = await csrfFor("/courses/assign", ada);
+  await post("/courses/assign/enroll", { _csrf: tada }, { cookie: ada });
+  await post("/learn/assign/m/3/assignment", { _csrf: tada, body_md: "![pixel](https://evil.example/px.png) Clean answer text", link: "" }, { cookie: ada });
+  const revHtml = await (await get("/admin/reviews?status=submitted", admin)).text();
+  assert.ok(revHtml.includes("Clean answer text"));
+  assert.ok(!revHtml.includes("evil.example/px.png"), "student markdown image must not render as img");
+
+  // M3: no-referrer on token-bearing pages
+  assert.equal((await get("/reset?token=invalid123")).headers.get("referrer-policy"), "no-referrer");
+  assert.equal((await get("/email/off?t=invalid123")).headers.get("referrer-policy"), "no-referrer");
+
+  // M4: request body size cap returns 413
+  const big = await fetch(B + "/login", { method: "POST", body: "a=" + "x".repeat(70000), headers: { "content-type": "application/x-www-form-urlencoded", origin: B } });
+  assert.equal(big.status, 413);
+
+  // M5: IPv6 /64 normalization shares login rate limit (15/15min per IP) + /events honeypot drops bots silently
+  let lastV6;
+  for (let i = 1; i <= 16; i++) lastV6 = await post("/login", { email: `v6user${i}@x.io`, password: "wrong" }, { headers: { "cf-connecting-ip": `2001:db8:aaaa:bbbb::${i}` } });
+  assert.equal(lastV6.status, 429);
+  const hp = await post("/events/web1/register", { name: "Bot", email: "bot@x.io", website: "https://spam.example" });
+  assert.equal(hp.status, 200);
+  assert.equal(sql("SELECT COUNT(*) AS n FROM event_signups WHERE email = 'bot@x.io'")[0].n, 0);
+
+  // M6: HSTS header, weak password denylist, password change rotates session, refund.processed revokes paid enrollment
+  assert.match((await get("/")).headers.get("strict-transport-security") || "", /max-age=31536000/);
+  const weak = await post("/signup", { name: "Weak", email: "weak@x.io", password: "Password123!", next: "" });
+  assert.equal(weak.status, 400);
+
+  const tbob = await csrfFor("/account", bob);
+  const newPw = "N3w-Str0ng-Pass-99!";
+  const pwRes = await post("/account", { _csrf: tbob, current: PW, password: newPw, password2: newPw }, { cookie: bob });
+  assert.equal(pwRes.status, 303);
+  const newBob = (pwRes.headers.get("set-cookie") || "").match(/__Host-session=[^;]+/)?.[0];
+  assert.ok(newBob && newBob !== bob, "password change issues fresh rotated session cookie");
+  assert.equal((await get("/dashboard", bob)).status, 303, "old session invalidated after password change");
+  assert.equal((await get("/dashboard", newBob)).status, 200, "rotated session stays valid");
+  assert.ok(sql(`SELECT COUNT(*) AS n FROM audit WHERE user_id = ${id("bob@x.io")} AND action = 'password_changed'`)[0].n >= 1);
+
+  const paidRef = sql("SELECT reference, user_id, course_id FROM orders WHERE status = 'paid' LIMIT 1")[0];
+  assert.ok(paidRef, "paid order exists from test 5");
+  const refundBody = JSON.stringify({ event: "refund.processed", data: { transaction_reference: paidRef.reference } });
+  const sig = createHmac("sha512", PAYSTACK).update(refundBody).digest("hex");
+  const wh = await fetch(B + "/webhooks/paystack", { method: "POST", body: refundBody, headers: { "content-type": "application/json", "x-paystack-signature": sig } });
+  assert.equal(wh.status, 200);
+  assert.equal(sql(`SELECT note FROM orders WHERE reference = '${paidRef.reference}'`)[0].note, "refunded");
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ${paidRef.user_id} AND course_id = ${paidRef.course_id} AND source = 'paid'`)[0].n, 0);
+
+  // L3: CSV endpoints include nosniff and noindex
+  for (const p of ["/admin/courses/1/progress.csv", "/admin/events/1/registrations.csv"]) {
+    const cr = await get(p, admin);
+    assert.equal(cr.status, 200, p);
+    assert.equal(cr.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(cr.headers.get("x-robots-tag"), "noindex");
+  }
 });
