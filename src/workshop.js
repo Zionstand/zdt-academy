@@ -112,7 +112,7 @@ export function workshopPage(env, ctx, url, vals = {}, err = "", status = 200) {
     : `<section class="ch ch--stone" id="register" aria-labelledby="reg-h"><div class="wrap reg">
 <div class="reg-copy">${sectionHead({ index: "03", kicker: "Free registration", title: "Who it is <em>for</em>.", id: "reg-h" })}
 <ul class="rows rows--plain">${["Employees, managers and civil servants who write, report and plan every week", "Business owners who want to do more with a small team", "Students and graduates getting ready for work"].map((t, i) => `<li><span class="micro">${two(i + 1)}</span><b>${t}</b></li>`).join("")}</ul>
-<dl class="defs">${[["What to bring", "One real task from your week, and a free AI assistant on your phone or laptop: ChatGPT, Claude, Gemini or Meta AI."], ["Your hosts", "David leads Zionstand, a digital transformation company serving organisations on four continents. Co-hosted by Tobi."], ["After the workshop", "Enrol free in AI Literacy in 7 Days. Finish it by 24 January and get the AI Starter Guide free."]].map(([k, v]) => `<div><dt class="micro">${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>
+<dl class="defs">${[["What to bring", "One real task from your week, and a free AI assistant on your phone or laptop: ChatGPT, Claude, Gemini or Meta AI."], ["Your hosts", "David leads Zionstand, a digital transformation and managed technology company. Co-hosted by Tobi."], ["After the workshop", "Enrol free in AI Literacy in 7 Days. Finish it by 24 January and get the AI Starter Guide free."]].map(([k, v]) => `<div><dt class="micro">${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>
 <div class="reg-form">${formHtml(vals, err, src)}</div></div></section>`;
   return page(ctx, hero + learn + stand + reg, status);
 }

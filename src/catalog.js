@@ -1,5 +1,5 @@
 // Launch calendar and learning tracks: plain data shared by the home page, catalogue, course pages and the header.
-// Dates and prices that change with the launch calendar live in LAUNCH, so copy updates are one edit.
+// Dates that change with the launch calendar live in LAUNCH, so copy updates are one edit.
 export const LAUNCH = {
   freeCourse: "ai-literacy-in-7-days",
   freeUntil: "2027-01-31", // AI Literacy in 7 Days is free until this day (inclusive), then paid. Copy hides after it.
@@ -7,8 +7,6 @@ export const LAUNCH = {
   founding: {
     slug: "ai-for-everyday-work",
     title: "AI for Everyday Work",
-    listPrice: 25000,
-    price: 15000,
     priceCloses: "2027-01-31", // last day of the founding price (inclusive, Lagos time)
     opensLabel: "Monday 1 February 2027",
     closesLabel: "Sunday 31 January",
@@ -22,7 +20,7 @@ export const LAUNCH = {
 };
 
 // Learning tracks follow what Zionstand does for clients. Each course slug belongs to one track.
-// A published course shows as a live card; a planned one shows as "In development" until it is published in Admin.
+// A published course shows as a live card; a planned one shows as "Coming soon" until it is published in Admin.
 export const TRACKS = [
   { id: "ai", title: "AI and automation", blurb: "Use AI and automation safely and productively, from first prompts to working team use cases.",
     courses: [

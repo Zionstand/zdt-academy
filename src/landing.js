@@ -80,7 +80,7 @@ export async function home(env, ctx) {
 // ---------- catalogue ----------
 // Filters work without JavaScript (?price=free|paid is filtered on the server); app.js filters in place when it can.
 const pubCard = (c) => `<li class="pub-li" data-price="${c.price_ngn > 0 ? "paid" : "free"}" data-reveal><a class="pub" href="/courses/${esc(c.slug)}"><span class="pub-cover">${coverArt(c)}</span><span class="pub-meta"><span class="micro">${esc(c.level)} &middot; ${plural(c.lessons, "lesson")}${c.minutes ? ` &middot; ${c.minutes} min` : ""}</span><b>${esc(c.title)}</b><span class="pub-sum">${esc(c.summary)}</span><span class="pub-price">${freeNow(c.slug) ? `Free <span class="micro">until ${esc(LAUNCH.freeUntilLabel)}</span>` : c.price_ngn ? esc(ngn(c.price_ngn)) : "Free"}</span></span></a></li>`;
-const plannedRow = (p) => `<li data-price="${p.price === "free" ? "free" : "paid"}"><span class="micro">In development</span><b>${esc(p.title)}</b><span class="small muted">${esc(p.summary)}</span><span class="micro">${esc(p.level)} &middot; ${p.price === "free" ? "Free" : "Paid"}</span></li>`;
+const plannedRow = (p) => `<li data-price="${p.price === "free" ? "free" : "paid"}"><span class="micro">Coming soon</span><b>${esc(p.title)}</b><span class="small muted">${esc(p.summary)}</span><span class="micro">${esc(p.level)} &middot; ${p.price === "free" ? "Free" : "Paid"}</span></li>`;
 
 export async function courses(env, ctx, url) {
   const live = await published(env);
@@ -96,7 +96,7 @@ export async function courses(env, ctx, url) {
     const pubsShown = pubs.filter((c) => keep(c.price_ngn > 0 ? "paid" : "free"));
     const plannedShown = planned.filter((p) => keep(p.price === "free" ? "free" : "paid"));
     const empty = !pubsShown.length && !plannedShown.length;
-    return `<section class="trk" id="track-${t.id}" aria-labelledby="trk-${t.id}"><header class="trk-head" data-reveal><span class="micro trk-code">${trackCode(t.id)}</span><h2 id="trk-${t.id}">${esc(t.title)}</h2><p>${esc(t.blurb)}</p><p class="micro trk-n"><i class="dot${pubs.length ? " is-live" : ""}"></i>${pubs.length ? `${pubs.length} open` : "In development"} &middot; ${plural(t.courses.length, "course")}</p></header>
+    return `<section class="trk" id="track-${t.id}" aria-labelledby="trk-${t.id}"><header class="trk-head" data-reveal><span class="micro trk-code">${trackCode(t.id)}</span><h2 id="trk-${t.id}">${esc(t.title)}</h2><p>${esc(t.blurb)}</p><p class="micro trk-n"><i class="dot${pubs.length ? " is-live" : ""}"></i>${pubs.length ? `${pubs.length} open` : "Coming soon"} &middot; ${plural(t.courses.length, "course")}</p></header>
 ${pubsShown.length ? `<ul class="shelf">${pubsShown.map(pubCard).join("")}</ul>` : ""}${plannedShown.length ? `<ul class="planned">${plannedShown.map(plannedRow).join("")}</ul>` : ""}<p class="trk-empty muted small"${empty ? "" : " hidden"}>Nothing ${want === "free" ? "free" : "paid"} in this track yet.</p></section>`;
   });
   if (bySlug.size) {
