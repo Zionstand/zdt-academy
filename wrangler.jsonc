@@ -3,6 +3,10 @@
   "name": "zionstand-academy",
   "main": "src/worker.js",
   "compatibility_date": "2025-11-01",
+  // Static assets (CSS, JS) from public/: served straight from the edge, never through the Worker.
+  // Every other path runs the Worker first. Cache headers for /assets/* are in public/_headers (one year, immutable);
+  // URLs carry ?v=<hash> from src/design/asset-version.js (npm run assets).
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/*", "!/assets/*"] },
   // Set to false once academy.zionstand.com is confirmed as the only way in (the *.workers.dev URL bypasses
   // anything set on the custom domain, such as Cloudflare Access on /admin/*).
   "workers_dev": true,

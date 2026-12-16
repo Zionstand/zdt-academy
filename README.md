@@ -54,3 +54,21 @@ Secrets (`PAYSTACK_SECRET_KEY`, `RESEND_API_KEY`) live in Cloudflare and are not
 ## Tests
 
 `npm test` starts the worker locally (`wrangler dev --local` with a throwaway D1/R2 folder and a fake email API), seeds a few courses and runs `test/academy.test.mjs`: login cookie and CSRF, per-key rate limits, email opt-out and retries, certificate timing and quiz rounding, Paystack double delivery, admin roles, file rules (redirects, drafts, signatures, Range, R2 cleanup), public sign-up limits and leaks, flash messages, and bulk learner progress. It never touches Cloudflare. Takes about a minute.
+
+## Design system (redesign v2)
+
+- Styles and client scripts are static files in `public/assets/` (`tokens.css`, `base.css`, `editorial.css`, `motion.css`, `app.js`, `motion.js`), served by Workers Static Assets straight from the edge (`assets` in `wrangler.jsonc`, `run_worker_first` keeps every other path on the Worker). `public/_headers` caches `/assets/*` for a year.
+- URLs carry `?v=<hash>`. After editing any asset run `npm run assets`; `npm run check` and `npm test` fail if the hash is stale.
+- Server side: `src/design/layout.js` (head, header, drawer, footer), `src/design/components.js` (section heads, workbench, covers), `src/design/art.js` (procedural course covers per track, guilloche certificate, seal, diagrams). Launch dates and tracks live in `src/catalog.js`.
+- Scripts stay nonce-only: every `<script>` (inline or external) carries the per-request nonce. Styles allow `'self'` plus the existing `'unsafe-inline'` (style attributes on admin pages).
+- Every page works without JavaScript; `prefers-reduced-motion` turns all motion off.
+- Look (16 Dec 2026, offsite concept): Manrope headlines, DM Sans text, warm paper `#f4f1ea`, ink `#151512`, red `#cf2634`, square corners. Home has six sections (photo hero, featured course, four directions, three step path, audience, red closing band).
+- Home photos: set `PHOTOS.hero` and `PHOTOS.course` in `src/landing.js` to files in `public/assets/img/` (licensed or own photos only). Empty shows placeholder art.
+
+Preview locally:
+```bash
+npm install
+npx wrangler d1 migrations apply zionstand-academy --local
+npx wrangler dev        # http://localhost:8787
+```
+An empty local database shows the pages with no courses. To see them filled, load course content into the local DB (`npx wrangler d1 execute zionstand-academy --local --file <content.sql>`) and publish it in /admin.

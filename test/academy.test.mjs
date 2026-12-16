@@ -266,3 +266,24 @@ test("8. bulk learner progress matches the per-learner rules", async () => {
   const csv4 = await (await get("/admin/courses/4/progress.csv", admin)).text();
   assert.match(csv4.split("\n").find((l) => l.includes("bob@x.io")), /,1,1,0,0,1,1,.*,ZA-[A-Z0-9]{10}$/);
 });
+
+test("9. redesign: assets are versioned and cached, pages keep the strict script CSP", async () => {
+  const { assetHash } = await import("../scripts/asset-version.mjs");
+  const { ASSET_V } = await import("../src/design/asset-version.js");
+  assert.equal(ASSET_V, assetHash(), "run npm run assets after editing public/assets");
+  for (const p of ["/", "/courses", "/courses?price=free", "/courses/ai-literacy-in-7-days", "/workshop", "/events", "/events?view=month", "/events/web1"]) {
+    const r = await get(p);
+    assert.equal(r.status, 200, p);
+    const csp = r.headers.get("content-security-policy") || "";
+    const script = (csp.match(/script-src ([^;]+)/) || [])[1] || "";
+    assert.match(script, /^'nonce-[A-Za-z0-9]+'$/, `${p} script-src is nonce only`);
+    const html = await r.text();
+    assert.ok(html.includes(`/assets/base.css?v=${ASSET_V}`), `${p} links versioned CSS`);
+    const n = (script.match(/nonce-([A-Za-z0-9]+)/) || [])[1];
+    for (const tag of html.match(/<script\b[^>]*>/g) || []) assert.ok(tag.includes(`nonce="${n}"`), `${p} every script carries the nonce: ${tag}`);
+  }
+  const css = await fetch(B + `/assets/editorial.css?v=${ASSET_V}`);
+  assert.equal(css.status, 200);
+  assert.match(css.headers.get("cache-control") || "", /immutable/);
+  assert.ok(!(await (await get("/workshop")).text()).includes("WSSECRET"), "workshop page still never shows the join link");
+});

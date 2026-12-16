@@ -5,6 +5,9 @@ import * as A from "../shared/auth.js";
 import { renderMarkdown } from "../shared/markdown.js";
 import { render, csrf, ngn } from "./ui.js";
 import { audit, notFound } from "./student.js";
+import { dateBlock } from "./design/components.js";
+import { ARROW } from "./design/art.js";
+import { workshopOn } from "./catalog.js";
 import { sendTemplate, siteUrl, later } from "./mail.js";
 
 export const TYPES = {
@@ -54,7 +57,7 @@ export const EVENTS_CSS = `.evpill{display:inline-block;padding:3px 11px;border-
 @media(max-width:560px){.evdate{flex-basis:60px}.evdate b{font-size:1.8rem}}`;
 
 // ---------- month grid (shared by admin and public) ----------
-function monthGrid(events, ym, linkFor) {
+function monthGrid(events, ym, linkFor, pub = false) {
   const [y, m] = ym.split("-").map(Number);
   const first = new Date(Date.UTC(y, m - 1, 1)), days = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const lead = (first.getUTCDay() + 6) % 7, today = datePart(nowIso());
@@ -63,41 +66,43 @@ function monthGrid(events, ym, linkFor) {
   for (let d = 1; d <= days; d++) {
     const key = `${ym}-${String(d).padStart(2, "0")}`;
     const evs = events.filter((e) => datePart(e.starts_at) === key);
-    cells.push(`<div class="day${key === today ? " today" : ""}"><span class="muted">${d}</span>${evs.map((e) => `<a href="${linkFor(e)}" style="background:${typeInfo(e.type).color}${e.status !== "published" ? ";opacity:.6" : ""}">${esc(timePart(e.starts_at))} ${esc(e.title)}</a>`).join("")}</div>`);
+    cells.push(`<div class="day${key === today ? " today" : ""}${evs.length ? " has" : ""}"><span class="${pub ? "micro" : "muted"}">${d}</span>${evs.map((e) => pub ? `<a href="${linkFor(e)}"><span class="micro">${esc(timePart(e.starts_at))}</span> ${esc(e.title)}</a>` : `<a href="${linkFor(e)}" style="background:${typeInfo(e.type).color}${e.status !== "published" ? ";opacity:.6" : ""}">${esc(timePart(e.starts_at))} ${esc(e.title)}</a>`).join("")}</div>`);
   }
   while (cells.length % 7) cells.push(`<div class="day out"></div>`);
-  return `<div class="calwrap"><div class="cal">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => `<div class="dow">${d}</div>`).join("")}${cells.join("")}</div></div>`;
+  return `<div class="calwrap${pub ? " calwrap--pub" : ""}"><div class="cal">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => `<div class="dow">${d}</div>`).join("")}${cells.join("")}</div></div>`;
 }
 const shiftMonth = (ym, k) => { const [y, m] = ym.split("-").map(Number); const d = new Date(Date.UTC(y, m - 1 + k, 1)); return d.toISOString().slice(0, 7); };
 const monthName = (ym) => new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(ym + "-01T00:00:00Z"));
 const validYm = (s) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(s || "") ? s : "");
 
 // ---------- public ----------
+const two = (n) => String(n).padStart(2, "0");
+const label = (t) => `<span class="micro evlabel"><i class="dot is-live"></i>${esc(typeInfo(t).label)}</span>`;
+
 export async function eventsPage(env, ctx, url) {
   const type = TYPES[url.searchParams.get("type")] ? url.searchParams.get("type") : "";
   const view = url.searchParams.get("view") === "month" ? "month" : "list";
   const past = url.searchParams.get("past") === "1";
   const qs = (o) => { const p = new URLSearchParams(); const v = { type, view, past: past ? "1" : "", ...o }; for (const k in v) if (v[k]) p.set(k, v[k]); const s = p.toString(); return "/events" + (s ? "?" + s : ""); };
-  const filters = `<nav class="evfilters" aria-label="Event types"><a href="${qs({ type: "" })}" class="${type ? "" : "on"}">All</a>${Object.entries(TYPES).map(([k, t]) => `<a href="${qs({ type: k })}" class="${type === k ? "on" : ""}">${esc(t.label)}</a>`).join("")}<span style="flex:1"></span><a href="${qs({ view: view === "month" ? "list" : "month" })}">${view === "month" ? "List view" : "Month view"}</a></nav>`;
+  const filters = `<div class="filterbar"><div class="wrap filterbar-in"><nav class="jump jump--types" aria-label="Event types"><a href="${qs({ type: "" })}"${type ? "" : ' aria-current="true"'}>All</a>${Object.entries(TYPES).map(([k, t]) => `<a href="${qs({ type: k })}"${type === k ? ' aria-current="true"' : ""}>${esc(t.label)}</a>`).join("")}</nav><nav class="seg" aria-label="View"><a href="${qs({ view: "" })}"${view === "list" ? ' aria-current="true"' : ""}>List</a><a href="${qs({ view: "month" })}"${view === "month" ? ' aria-current="true"' : ""}>Month</a></nav></div></div>`;
   let main;
   if (view === "month") {
     const ym = validYm(url.searchParams.get("m")) || datePart(nowIso()).slice(0, 7);
     const { results } = await env.DB.prepare(`SELECT * FROM events WHERE status = 'published' AND substr(starts_at,1,7) BETWEEN ? AND ?${type ? " AND type = ?" : ""} ORDER BY starts_at`).bind(shiftMonth(ym, -1), shiftMonth(ym, 1), ...(type ? [type] : [])).all();
-    main = `<div class="row sb" style="margin-bottom:12px"><h2 style="font-size:1.4rem">${esc(monthName(ym))}</h2><div class="row"><a class="btn sec sm" href="${qs({ m: shiftMonth(ym, -1) })}" aria-label="Previous month">&larr;</a><a class="btn sec sm" href="${qs({ m: shiftMonth(ym, 1) })}" aria-label="Next month">&rarr;</a></div></div>${monthGrid(results, ym, (e) => `/events/${esc(e.slug)}`)}`;
+    main = `<div class="cal-head"><h2>${esc(monthName(ym))}</h2><div class="cal-nav"><a class="btn sec sm" href="${qs({ m: shiftMonth(ym, -1) })}" aria-label="Previous month">&larr;</a><a class="btn sec sm" href="${qs({ m: shiftMonth(ym, 1) })}" aria-label="Next month">&rarr;</a></div></div>${monthGrid(results, ym, (e) => `/events/${esc(e.slug)}`, true)}`;
   } else {
     const now = nowIso();
     const { results } = await env.DB.prepare(`SELECT * FROM events WHERE status IN ('published','cancelled') AND ends_at ${past ? "<" : ">="} ?${type ? " AND type = ?" : ""} ORDER BY starts_at ${past ? "DESC" : "ASC"} LIMIT 100`).bind(now, ...(type ? [type] : [])).all();
-    main = results.length ? results.map((e) => eventRow(e)).join("") : `<div class="card" style="text-align:center"><h3>${past ? "No past events yet" : "No upcoming events yet"}</h3><p class="muted" style="margin-top:6px">New webinars, workshops and trainings are added often. Create a free account to hear about them first.</p><p style="margin-top:14px"><a class="btn" href="/signup">Sign up free</a></p></div>`;
-    main += `<p style="margin-top:18px"><a href="${qs({ past: past ? "" : "1" })}">${past ? "See upcoming events" : "See past events"}</a></p>`;
+    main = results.length ? `<ol class="timeline">${results.map((e) => eventRow(e)).join("")}</ol>` : `<div class="empty" data-reveal><p class="micro">${past ? "Archive" : "Calendar"}</p><h2>${past ? "No past events <em>yet</em>." : "No upcoming events <em>yet</em>."}</h2><p class="muted">New webinars, workshops and trainings are added often. Create a free account to hear about them first.</p><div class="ctas"><a class="btn" href="/signup">Sign up free ${ARROW}</a>${workshopOn() ? `<a class="lnk" href="/workshop">Free workshop, Sat 16 Jan ${ARROW}</a>` : ""}</div></div>`;
+    main += `<p class="ev-more"><a class="lnk" href="${qs({ past: past ? "" : "1" })}">${past ? "See upcoming events" : "See past events"} ${ARROW}</a></p>`;
   }
-  const body = `<section class="hero"><div class="wrap"><span class="eyebrow" style="color:var(--red-hi)">Events</span><h1>Learn live with Zionstand</h1><p>Webinars, workshops, trainings, conferences and mentorship sessions on AI, automation, digital infrastructure and business IT. Most are free.</p></div></section>${wrap(filters + main)}`;
-  return render({ ...ctx, title: "Events | Zionstand Academy", desc: "Live webinars, workshops, trainings and mentorship sessions from Zionstand Academy.", body, extraCss: EVENTS_CSS });
+  const body = `<section class="ch ch--void cat-hero"><div class="stage-grid" aria-hidden="true"></div><div class="wrap cat-hero-in"><div><p class="micro coord"><span>Events</span><span>All times WAT (UTC+1)</span></p><h1 class="t-display">Learn live <em>with Zionstand</em>.</h1><p class="lead">Webinars, workshops, trainings, conferences and mentorship sessions on AI, automation, digital infrastructure and business IT. Most are free.</p></div></div></section>${filters}<div class="ch ch--paper ev"><div class="wrap">${main}</div></div>`;
+  return render({ ...ctx, bodyClass: "pg-events", title: "Events | Zionstand Academy", desc: "Live webinars, workshops, trainings and mentorship sessions from Zionstand Academy.", body });
 }
 
 function eventRow(e) {
-  const d = lagos(e.starts_at);
   const cancelled = e.status === "cancelled";
-  return `<a class="evrow" href="/events/${esc(e.slug)}"><div class="evdate"><span>${esc(fmt(e.starts_at, { weekday: "short" }))}</span><b>${d.getUTCDate()}</b><span>${esc(fmt(e.starts_at, { month: "short", year: "numeric" }))}</span></div><div class="evbody">${pill(e.type)}${cancelled ? ` <span class="pill">Cancelled</span>` : ""}<h3>${esc(e.title)}</h3><p class="muted small">${esc(timePart(e.starts_at))} WAT &middot; ${esc(e.location)} &middot; ${esc(priceText(e))}${e.audience === "learners" ? " &middot; for academy learners" : ""}</p>${e.summary ? `<p class="small" style="margin-top:4px">${esc(e.summary)}</p>` : ""}</div><div class="evcta"><span class="btn sm${cancelled ? " sec" : ""}">${cancelled ? "Details" : "View and register"}</span></div></a>`;
+  return `<li data-reveal><a class="tl${cancelled ? " is-off" : ""}" href="/events/${esc(e.slug)}">${dateBlock(e.starts_at)}<span class="tl-main">${label(e.type)}${cancelled ? ` <span class="tag">Cancelled</span>` : ""}<b>${esc(e.title)}</b><span class="mono small">${esc(timePart(e.starts_at))} WAT &middot; ${esc(e.location)} &middot; ${esc(priceText(e))}${e.audience === "learners" ? " &middot; for academy learners" : ""}</span>${e.summary ? `<span class="small muted">${esc(e.summary)}</span>` : ""}</span><span class="tl-go">${ARROW}</span></a></li>`;
 }
 
 async function findSignup(env, session, eventId) {
@@ -113,22 +118,22 @@ export async function eventPage(env, ctx, slug, url, done = null) {
   const mine = done || (await findSignup(env, ctx.session, e.id));
   const over = e.ends_at < nowIso(), full = e.capacity > 0 && n >= e.capacity;
   const gcal = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(e.title)}&dates=${e.starts_at.replace(/[-:]/g, "")}/${e.ends_at.replace(/[-:]/g, "")}&details=${encodeURIComponent(`${siteUrl(env)}/events/${e.slug}`)}&location=${encodeURIComponent(e.location)}`;
-  const calLinks = `<p class="small" style="margin-top:12px"><a href="/events/${esc(e.slug)}.ics">Add to calendar (Apple, Outlook)</a> &middot; <a href="${esc(gcal)}" target="_blank" rel="noopener">Google Calendar</a></p>`;
+  const calLinks = `<p class="cal-links small"><a href="/events/${esc(e.slug)}.ics">Add to calendar (Apple, Outlook)</a> <a href="${esc(gcal)}" target="_blank" rel="noopener">Google Calendar</a></p>`;
   let box;
-  if (e.status === "cancelled") box = `<p><b>This event has been cancelled.</b></p><p class="small muted" style="margin-top:6px">See <a href="/events">other events</a>.</p>`;
-  else if (mine && mine.hideJoin) box = `<p class="flash ok" style="margin:0 0 12px">Thank you. ${esc(mine.email)} is on the list.</p><p class="small muted">${e.join_url ? "Your join link is in the confirmation email. If you registered before, it is in the email we sent then." : "We will email the join details before the event."}</p>${calLinks}`;
-  else if (mine) box = `<p class="flash ok" style="margin:0 0 12px">You are registered${mine.email ? ` as ${esc(mine.email)}` : ""}.</p>${e.join_url ? `<p class="small muted">Join link</p><p style="word-break:break-all"><a class="btn" href="${esc(e.join_url)}" target="_blank" rel="noopener">Join the session</a></p><p class="small muted" style="margin-top:6px">Keep this link to yourself. It is also in your confirmation email.</p>` : `<p class="small muted">We will email the join details before the event.</p>`}${calLinks}`;
-  else if (over) box = `<p><b>This event has ended.</b></p><p class="small muted" style="margin-top:6px">See <a href="/events">upcoming events</a>.</p>`;
-  else if (e.register_url) box = `<a class="btn" href="${esc(e.register_url)}">Register${e.price_ngn > 0 ? "" : " free"}</a>${calLinks}`;
-  else if (full) box = `<p><b>This event is full.</b></p><p class="small muted" style="margin-top:6px">Email <a href="mailto:info@zionstand.com">info@zionstand.com</a> to join the waiting list.</p>`;
+  if (e.status === "cancelled") box = `<p><b>This event has been cancelled.</b></p><p class="small muted">See <a href="/events">other events</a>.</p>`;
+  else if (mine && mine.hideJoin) box = `<p class="flash ok">Thank you. ${esc(mine.email)} is on the list.</p><p class="small muted">${e.join_url ? "Your join link is in the confirmation email. If you registered before, it is in the email we sent then." : "We will email the join details before the event."}</p>${calLinks}`;
+  else if (mine) box = `<p class="flash ok">You are registered${mine.email ? ` as ${esc(mine.email)}` : ""}.</p>${e.join_url ? `<p class="small muted">Join link</p><p><a class="btn block" href="${esc(e.join_url)}" target="_blank" rel="noopener">Join the session</a></p><p class="small muted">Keep this link to yourself. It is also in your confirmation email.</p>` : `<p class="small muted">We will email the join details before the event.</p>`}${calLinks}`;
+  else if (over) box = `<p><b>This event has ended.</b></p><p class="small muted">See <a href="/events">upcoming events</a>.</p>`;
+  else if (e.register_url) box = `<a class="btn block" href="${esc(e.register_url)}">Register${e.price_ngn > 0 ? "" : " free"}</a>${calLinks}`;
+  else if (full) box = `<p><b>This event is full.</b></p><p class="small muted">Email <a href="mailto:info@zionstand.com">info@zionstand.com</a> to join the waiting list.</p>`;
   else if (e.price_ngn > 0) box = `<p>Booking for paid events opens soon. Email <a href="mailto:info@zionstand.com">info@zionstand.com</a> (info@zionstand.com) to reserve a place.</p>${calLinks}`;
-  else if (e.audience === "learners" && !ctx.session) box = `<p>This session is for academy learners.</p><p style="margin-top:12px"><a class="btn" href="/login?next=${encodeURIComponent("/events/" + e.slug)}">Log in to register</a></p><p class="small muted" style="margin-top:8px">New here? <a href="/signup?next=${encodeURIComponent("/events/" + e.slug)}">Create a free account</a>.</p>`;
+  else if (e.audience === "learners" && !ctx.session) box = `<p>This session is for academy learners.</p><p><a class="btn block" href="/login?next=${encodeURIComponent("/events/" + e.slug)}">Log in to register</a></p><p class="small muted">New here? <a href="/signup?next=${encodeURIComponent("/events/" + e.slug)}">Create a free account</a>.</p>`;
   else box = signupForm(ctx, e, url);
   const facts = [["When", whenText(e)], ["Where", e.location], ["Price", priceText(e)], ...(e.host ? [["Host", e.host]] : []), ...(e.capacity ? [["Places", `${Math.max(0, e.capacity - n)} of ${e.capacity} left`]] : [])];
-  const body = `<section class="hero"><div class="wrap"><p><a href="/events" style="color:#c3c7d4">&larr; All events</a></p>${pill(e.type)}${e.status === "draft" ? ` <span class="pill">DRAFT (staff only)</span>` : ""}<h1>${esc(e.title)}</h1>${e.summary ? `<p>${esc(e.summary)}</p>` : ""}</div></section>
-<section class="section"><div class="wrap split"><div>${e.cover ? `<img src="${esc(e.cover)}" alt="" style="width:100%;border-radius:14px;margin-bottom:22px">` : ""}<div class="prose">${renderMarkdown(e.description_md)}</div></div>
-<aside class="card" style="position:sticky;top:84px"><dl style="margin:0 0 16px">${facts.map(([k, v]) => `<dt class="small muted">${k}</dt><dd style="margin:0 0 10px;font-weight:600">${esc(v)}</dd>`).join("")}</dl>${box}</aside></div></section>`;
-  return render({ ...ctx, title: `${e.title} | Zionstand Academy events`, desc: e.summary || whenText(e), body, robots: e.status === "draft" ? "noindex" : "", extraCss: EVENTS_CSS });
+  const body = `<section class="ch ch--void cd-hero ev-hero"><div class="stage-grid" aria-hidden="true"></div><div class="wrap"><p class="micro crumbs"><a href="/events">Events</a><span>/</span>${esc(typeInfo(e.type).label)}${e.status === "draft" ? `<span class="tag tag--draft">Draft, staff only</span>` : ""}${e.status === "cancelled" ? `<span class="tag">Cancelled</span>` : ""}</p><div class="ev-hero-in"><div>${dateBlock(e.starts_at)}</div><div><h1 class="t-display">${esc(e.title)}</h1>${e.summary ? `<p class="lead">${esc(e.summary)}</p>` : ""}<p class="mono small dim">${esc(whenText(e))}</p></div></div></div></section>
+<div class="ch ch--paper cd"><div class="wrap cd-grid"><div class="cd-main">${e.cover ? `<img class="ev-cover" src="${esc(e.cover)}" alt="" loading="lazy" decoding="async">` : ""}<div class="prose">${renderMarkdown(e.description_md)}</div></div>
+<aside class="rail" aria-label="Registration"><div class="rail-in"><dl class="facts">${facts.map(([k, v]) => `<div><dt class="micro">${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl><div class="ev-box">${box}</div></div></aside></div></div>`;
+  return render({ ...ctx, bodyClass: "pg-event", title: `${e.title} | Zionstand Academy events`, desc: e.summary || whenText(e), body, robots: e.status === "draft" ? "noindex" : "" });
 }
 
 function signupForm(ctx, e, url, err = "", v = {}) {
@@ -138,7 +143,7 @@ function signupForm(ctx, e, url, err = "", v = {}) {
 <label for="ev-name">Your name</label><input id="ev-name" type="text" name="name" value="${esc(v.name ?? u?.name ?? "")}" maxlength="100" autocomplete="name" required>
 <label for="ev-email">Email</label><input id="ev-email" type="email" name="email" value="${esc(v.email ?? u?.email ?? "")}" maxlength="200" autocomplete="email" required${u ? " readonly" : ""}>
 <label for="ev-phone">WhatsApp number (optional)</label><input id="ev-phone" type="text" name="phone" value="${esc(v.phone ?? "")}" maxlength="30" autocomplete="tel" placeholder="For a reminder on the day">
-<p style="margin-top:16px"><button class="btn" type="submit">Register free</button></p><p class="small muted" style="margin-top:8px">We use your details only for this event and academy updates. See our <a href="/privacy">privacy notice</a>.</p></form>`;
+<p class="ev-submit"><button class="btn block" type="submit">Register free</button></p><p class="small muted">We use your details only for this event and academy updates. See our <a href="/privacy">privacy notice</a>.</p></form>`;
 }
 
 export async function registerPost(request, env, ctx, slug) {
@@ -149,7 +154,7 @@ export async function registerPost(request, env, ctx, slug) {
   if (ctx.session && !A.csrfOk(ctx.session, f)) return new Response("Forbidden", { status: 403 });
   const name = String(f.get("name") || "").trim().slice(0, 100), phone = String(f.get("phone") || "").replace(/[^\d+ ]/g, "").slice(0, 30), source = String(f.get("source") || "").replace(/[^\w-]/g, "").slice(0, 40);
   const email = ctx.session ? ctx.session.user.email : String(f.get("email") || "").trim().toLowerCase();
-  const again = (msg) => render({ ...ctx, status: 400, title: e.title, robots: "noindex", body: wrap(`<div class="authbox" style="margin:0 auto"><div class="card"><h1 style="font-size:1.5rem">${esc(e.title)}</h1><p class="muted small" style="margin:6px 0 10px">${esc(whenText(e))}</p>${signupForm(ctx, e, url, msg, { name, email, phone, source })}</div></div>`) });
+  const again = (msg) => render({ ...ctx, status: 400, title: e.title, robots: "noindex", body: `<section class="ch ch--paper"><div class="wrap narrow"><div class="regform"><header class="regform-h"><p class="micro">Register</p><h2>${esc(e.title)}</h2><p class="mono small">${esc(whenText(e))}</p></header>${signupForm(ctx, e, url, msg, { name, email, phone, source })}</div></div></section>` });
   if (e.ends_at < nowIso()) return back(`/events/${slug}`, "", "This event has ended.");
   if (e.register_url || e.price_ngn > 0) return redirect(`/events/${slug}`);
   if (e.audience === "learners" && !ctx.session) return redirect(`/login?next=${encodeURIComponent("/events/" + slug)}`);

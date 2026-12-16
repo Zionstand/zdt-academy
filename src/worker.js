@@ -76,7 +76,7 @@ const app = {
 
       if (method === "GET" || method === "HEAD") {
         if (path === "/") return LP.home(env, ctx);
-        if (path === "/courses") return LP.courses(env, ctx);
+        if (path === "/courses") return LP.courses(env, ctx, url);
         if (path === "/workshop") return W.workshopPage(env, ctx, url);
         if (path === "/workshop/calendar.ics") return W.workshopCalendar(env);
         if (path === "/events") return EV.eventsPage(env, ctx, url);
