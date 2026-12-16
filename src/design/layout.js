@@ -6,7 +6,7 @@ import { ASSET_V } from "./asset-version.js";
 import { MARK, ARROW } from "./art.js";
 import { LAUNCH, workshopOn } from "../catalog.js";
 
-export const FONTS = "https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap";
+export const FONTS = "https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Manrope:wght@700;800&display=swap";
 const CSS_FILES = ["tokens", "base", "editorial", "motion"];
 const asset = (f) => `/assets/${f}?v=${ASSET_V}`;
 
@@ -14,7 +14,7 @@ const asset = (f) => `/assets/${f}?v=${ASSET_V}`;
 const BOOT = "(function(){var h=document.documentElement;h.className=h.className.replace('no-js','js');try{if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&'IntersectionObserver' in window)h.classList.add('motion')}catch(e){}})();";
 
 export function head({ title, desc, robots, og, n, extraCss }) {
-  return `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>${esc(title)}</title><meta name="description" content="${esc(desc)}">${robots ? `<meta name="robots" content="${robots}">` : ""}<meta name="theme-color" content="#07080c">`
+  return `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>${esc(title)}</title><meta name="description" content="${esc(desc)}">${robots ? `<meta name="robots" content="${robots}">` : ""}<meta name="theme-color" content="#151512">`
     + (og ? `<meta property="og:type" content="website"><meta property="og:site_name" content="Zionstand Academy"><meta property="og:title" content="${esc(og.title)}"><meta property="og:description" content="${esc(og.desc)}"><meta property="og:url" content="${esc(og.url)}"><meta property="og:image" content="${esc(og.image || "https://zionstand.com/assets/brand/logo.png")}">` : "")
     + `<link rel="icon" href="https://zionstand.com/assets/brand/icon.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">`
     + CSS_FILES.map((f) => `<link rel="stylesheet" href="${asset(f + ".css")}">`).join("")
@@ -48,7 +48,7 @@ export function footer() {
   const col = (h, items) => `<div><h2>${h}</h2><ul>${items.map(([href, t]) => `<li><a href="${href}">${t}</a></li>`).join("")}</ul></div>`;
   return `<footer class="foot"><div class="wrap"><div class="foot-grid"><div class="foot-brand"><a class="brand" href="/">${MARK(20)}<b>Zionstand</b><span>Academy</span></a><p>The learning and empowerment arm of <a href="https://zionstand.com">Zionstand</a>. Courses, mentorship, live events, community programmes and corporate training, taught from real client work.</p></div>`
     + col("Learn", [["/courses", "Course catalogue"], ["/events", "Events calendar"], ["/workshop", "Free workshop"], ["/signup", "Create a free account"]])
-    + col("Academy", [["/#mentorship", "Mentorship"], ["/#community", "Project M5000"], ["/#teams", "Corporate training"], ["/#faq", "Questions"]])
+    + col("Academy", [["/#mentorship", "Mentorship"], ["/#community", "Community programmes"], ["/#teams", "Corporate training"], ["/#how", "How it works"]])
     + col("Policies", [["/terms", "Terms"], ["/privacy", "Privacy"], ["/refunds", "Refunds"], [`mailto:${LAUNCH.support}`, LAUNCH.support]])
     + `</div><div class="foot-base"><span>&copy; ${new Date().getUTCFullYear()} Zionstand. Lagos, Nigeria. Online everywhere.</span><span>All times WAT (UTC+1) <a href="#main" aria-label="Back to top">${ARROW}</a></span></div></div></footer>`;
 }
