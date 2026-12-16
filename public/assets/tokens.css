@@ -1,0 +1,30 @@
+/* Zionstand Academy design tokens. Sovereign editorial luxury x technical precision.
+   Obsidian chapters, alabaster spreads, crimson as a wax seal, brass only for earned distinction. */
+:root{
+  /* Obsidian */
+  --void:#07080c;--slate:#0e1017;--surface:#151823;--hair-d:rgba(255,255,255,.08);--hair-d2:rgba(255,255,255,.16);
+  --on-d:#eceae4;--on-d-2:rgba(236,234,228,.66);--on-d-3:rgba(236,234,228,.42);
+  /* Alabaster */
+  --paper:#f5f2eb;--stone:#ece7dc;--plate:#fff;--ink:#111319;--ink-2:#4d515d;--ink-3:#6d717c;--hair:rgba(17,19,25,.10);--hair-2:rgba(17,19,25,.18);
+  /* Accents */
+  --crimson:#b8111b;--crimson-hi:#e0242e;--crimson-deep:#7d0a12;--brass:#b5945b;--brass-hi:#d8bd87;--ok:#1d7a50;--bad:#b42318;
+  /* Type */
+  --f-display:"Instrument Serif","Iowan Old Style","Times New Roman",serif;
+  --f-sans:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --f-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --text-hero:clamp(3rem,1.2rem + 6.4vw,7.5rem);
+  --text-display:clamp(2.5rem,1.4rem + 3.9vw,5rem);
+  --text-h2:clamp(2rem,1.25rem + 2.4vw,3.4rem);
+  --text-h3:clamp(1.15rem,1.05rem + .35vw,1.35rem);
+  --text-lead:clamp(1.06rem,1rem + .3vw,1.22rem);
+  --text-body:1rem;--text-small:.875rem;--text-micro:.7rem;
+  /* Space (4/8 rhythm) */
+  --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--s7:48px;--s8:64px;--s9:96px;--s10:128px;
+  --chapter:clamp(72px,10vw,148px);--gutter:clamp(20px,4vw,56px);--maxw:1320px;
+  /* Shape and motion */
+  --r:4px;--r-lg:6px;--ease:cubic-bezier(.22,1,.36,1);--dur:.7s;--hdr:64px;
+  /* Legacy aliases used by pages not yet redesigned (Phase 3) */
+  --red:var(--crimson);--red-hi:var(--crimson-hi);--text:var(--ink);--muted:var(--ink-3);--card:var(--plate);--line:#242836;--ink2:var(--slate);
+  --head:var(--f-display);--body:var(--f-sans);
+}
+@supports (interpolate-size:allow-keywords){:root{interpolate-size:allow-keywords}}

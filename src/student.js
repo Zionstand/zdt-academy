@@ -3,7 +3,7 @@ import { esc, redirect } from "../shared/html.js";
 import * as A from "../shared/auth.js";
 import { renderMarkdown } from "../shared/markdown.js";
 import { render, csrf, videoEmbed, ngn, nonce } from "./ui.js";
-import { payCta, payFormHosts } from "./pay.js";
+import { payCta, payFormHosts, payEnabled } from "./pay.js";
 import { certificateFor } from "./learning.js";
 import { linkedinButtons } from "./linkedin.js";
 import { sendTemplate, siteUrl, later, mailMode } from "./mail.js";
@@ -11,6 +11,9 @@ import { isPlanCourse, sendPlanWelcome, afterLessonDone, guideEarned } from "./n
 import { checkBadges, badgeNote, dashboardShelf } from "./badges.js";
 import { activityCard } from "./activities.js";
 import { lessonDownloads, courseResources } from "./files.js";
+import { coverArt } from "./design/components.js";
+import { trackCode, CHECK, LOCK } from "./design/art.js";
+import { LAUNCH, trackFor, daysLeft } from "./catalog.js";
 
 const isStaff = (s) => !!s && (s.user.role === "admin" || s.user.role === "instructor");
 const safeNext = (n) => (typeof n === "string" && /^\/[^/\\]/.test(n) ? n : "/dashboard");
@@ -30,7 +33,7 @@ export async function enrolled(env, session, courseId) {
   return !!(await env.DB.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ?").bind(session.user.id, courseId).first());
 }
 
-const courseCover = (c) => `<div class="cover">${c.cover ? `<img src="${esc(c.cover)}" alt="" loading="lazy" width="640" height="360">` : esc(c.title)}</div>`;
+const courseCover = (c) => `<div class="cover">${coverArt(c)}</div>`;
 
 // ---------- course ----------
 export async function coursePage(env, ctx, slug) {
@@ -46,18 +49,37 @@ export async function coursePage(env, ctx, slug) {
   const all = curr.flatMap((m) => m.lessons);
   const next = all.find((l) => !done.has(l.id)) || all[0];
   let cta;
-  if (has && next) cta = `<a class="btn" href="/learn/${esc(c.slug)}/${next.id}">${done.size ? "Continue learning" : "Start course"}</a>`;
+  if (has && next) cta = `<a class="btn block" href="/learn/${esc(c.slug)}/${next.id}">${done.size ? "Continue learning" : "Start course"}</a>`;
   else if (c.price_ngn > 0) cta = payCta(env, ctx, c);
-  else if (!ctx.session) cta = `<a class="btn" href="/signup?next=${encodeURIComponent("/courses/" + c.slug)}">Sign up to start, free</a><p class="small muted" style="margin-top:8px">Already have an account? <a href="/login?next=${encodeURIComponent("/courses/" + c.slug)}">Log in</a></p>`;
-  else cta = `<form method="post" action="/courses/${esc(c.slug)}/enroll">${csrf(ctx.session)}<button class="btn" type="submit">Start course, free</button></form>`;
-  const syll = curr.map((m) => `<div style="margin-bottom:18px"><h3 style="font-size:1.05rem">${esc(m.title)}</h3><ul style="list-style:none;padding:0;margin-top:8px">${m.lessons.map((l) => `<li style="padding:8px 0;border-bottom:1px solid #eee8dc" class="row sb"><span>${done.has(l.id) ? "&#10003; " : ""}${has || l.free_preview ? `<a href="/learn/${esc(c.slug)}/${l.id}" style="text-decoration:none;color:inherit">${esc(l.title)}</a>` : esc(l.title)}</span><span class="small muted">${l.free_preview && !has ? "Free preview" : l.duration_min ? l.duration_min + " min" : ""}${!has && !l.free_preview ? " &#128274;" : ""}</span></li>`).join("")}${m.checkpoint ? `<li style="padding:8px 0;border-bottom:1px solid #eee8dc" class="row sb"><span>${has ? `<a href="/learn/${esc(c.slug)}/m/${m.id}" style="text-decoration:none;color:inherit">Checkpoint: quiz and assignment</a>` : "Checkpoint: quiz and assignment"}</span><span class="small muted">${!has ? " &#128274;" : ""}</span></li>` : ""}</ul></div>`).join("");
+  else if (!ctx.session) cta = `<a class="btn block" href="/signup?next=${encodeURIComponent("/courses/" + c.slug)}">Sign up to start, free</a><p class="rail-x small muted">Already have an account? <a href="/login?next=${encodeURIComponent("/courses/" + c.slug)}">Log in</a></p>`;
+  else cta = `<form method="post" action="/courses/${esc(c.slug)}/enroll">${csrf(ctx.session)}<button class="btn block" type="submit">Start course, free</button></form>`;
+  const two = (n) => String(n).padStart(2, "0");
+  const t = trackFor(c.slug);
+  const mins = all.reduce((s, l) => s + (Number(l.duration_min) || 0), 0);
+  const syll = curr.map((m, mi) => {
+    const mm = m.lessons.reduce((s, l) => s + (Number(l.duration_min) || 0), 0);
+    const rows = m.lessons.map((l, li) => {
+      const open = has || l.free_preview;
+      const title = open ? `<a href="/learn/${esc(c.slug)}/${l.id}">${esc(l.title)}</a>` : `<span>${esc(l.title)}</span>`;
+      const tag = done.has(l.id) ? `<span class="ls-done" title="Completed">${CHECK}<span class="vh">Completed</span></span>` : l.free_preview && !has ? `<span class="tag tag--prev">Preview</span>` : !has ? `<span class="ls-lock" title="Enrol to unlock">${LOCK}<span class="vh">Locked</span></span>` : "";
+      return `<li class="ls${done.has(l.id) ? " is-done" : ""}"><span class="micro ls-n">${two(mi + 1)}.${two(li + 1)}</span><span class="ls-t">${title}</span>${tag}<span class="micro ls-d">${l.duration_min ? l.duration_min + " min" : ""}</span></li>`;
+    }).join("");
+    const cp = m.checkpoint ? `<li class="ls ls--cp"><span class="micro ls-n">${two(mi + 1)}.CP</span><span class="ls-t">${has ? `<a href="/learn/${esc(c.slug)}/m/${m.id}">Checkpoint: quiz and assignment</a>` : "<span>Checkpoint: quiz and assignment</span>"}</span>${!has ? `<span class="ls-lock">${LOCK}<span class="vh">Locked</span></span>` : ""}<span class="micro ls-d">Checkpoint</span></li>` : "";
+    return `<li class="mod" data-reveal><header class="mod-h"><span class="micro">Module ${two(mi + 1)}</span><h3>${esc(m.title)}</h3><span class="micro">${m.lessons.length} lesson${m.lessons.length === 1 ? "" : "s"}${mm ? ` &middot; ${mm} min` : ""}</span></header><ol class="lessons">${rows}${cp}</ol></li>`;
+  }).join("");
   const pct = all.length ? Math.round((done.size / all.length) * 100) : 0;
   const cert = has && ctx.session ? await certificateFor(env, ctx.session.user, c) : null;
-  if (cert) cta = `<a class="btn" href="/certificates/${esc(cert.code)}">View your certificate</a><p style="margin-top:10px">${linkedinButtons(env, { ...cert, course_title: c.title }, { compact: true })}</p>${isPlanCourse(env, c.slug) && guideEarned(env, cert.issued_at) ? '<p style="margin-top:10px"><a class="small" href="/rewards/starter-guide"><b>Download your free AI Starter Guide</b></a></p>' : ""}<p style="margin-top:10px"><a class="small" href="/learn/${esc(c.slug)}/${(all[0] || {}).id}">Review the lessons</a></p>`;
-  const body = `<section class="hero"><div class="wrap"><span class="eyebrow" style="color:var(--red-hi)">${esc(c.level)}${c.status !== "published" ? " &middot; DRAFT (staff only)" : ""}</span><h1>${esc(c.title)}</h1><p>${esc(c.summary)}</p></div></section>
-<section class="section"><div class="wrap split"><div><div class="prose">${renderMarkdown(c.description_md)}</div><h2 style="margin:36px 0 12px">Curriculum</h2>${syll || '<p class="muted">Lessons are being added.</p>'}${await courseResources(env, c.id, has)}</div>
-<aside class="card" style="position:sticky;top:84px">${courseCover(c)}${has && all.length ? `<div class="bar" style="margin-bottom:6px"><i style="width:${pct}%"></i></div><p class="small muted" style="margin-bottom:14px">${pct}% complete</p>` : ""}${cta}<p class="small muted" style="margin-top:14px">${all.length} lesson${all.length === 1 ? "" : "s"} &middot; ${esc(c.level)}</p></aside></div></section>`;
-  return render({ ...ctx, title: `${c.title} | Zionstand Academy`, desc: c.summary, body, robots: c.status === "published" ? "" : "noindex", formHosts: payFormHosts(env) });
+  if (cert) cta = `<a class="btn block" href="/certificates/${esc(cert.code)}">View your certificate</a><div class="rail-li">${linkedinButtons(env, { ...cert, course_title: c.title }, { compact: true })}</div>${isPlanCourse(env, c.slug) && guideEarned(env, cert.issued_at) ? '<p class="rail-x"><a href="/rewards/starter-guide"><b>Download your free AI Starter Guide</b></a></p>' : ""}<p class="rail-x"><a href="/learn/${esc(c.slug)}/${(all[0] || {}).id}">Review the lessons</a></p>`;
+  const freeUntil = c.slug === LAUNCH.freeCourse && !(c.price_ngn > 0) && daysLeft(LAUNCH.freeUntil) >= 0;
+  const paid = c.price_ngn > 0;
+  const trust = [...(paid ? (payEnabled(env) ? ["Secure checkout by Paystack", "Card, bank transfer or USSD"] : ["Enrolment confirmed by our team"]) : ["No payment details needed"]), "Certificate with public verification", "Works on your phone, text and video"];
+  const tele = [["Lessons", two(all.length)], ...(mins ? [["Total time", `${mins} min`]] : []), ["Level", c.level || "All levels"], ["Tuition", paid ? ngn(c.price_ngn) : "Free"], ["Certificate", "Included"]];
+  const body = `<section class="ch ch--void cd-hero"><div class="stage-grid" aria-hidden="true"></div><div class="wrap cd-hero-in"><div class="cd-copy"><p class="micro crumbs"><a href="/courses">Catalogue</a><span>/</span>${t ? `<a href="/courses#track-${t.id}">${trackCode(t.id)} ${esc(t.title)}</a>` : "<span>Course</span>"}${c.status !== "published" ? `<span class="tag tag--draft">Draft, staff only</span>` : ""}</p><h1 class="t-display">${esc(c.title)}</h1><p class="lead">${esc(c.summary)}</p>${freeUntil ? `<p class="micro note">Free until ${esc(LAUNCH.freeUntilLabel)}</p>` : ""}</div><div class="cd-cover" data-reveal>${coverArt(c)}</div></div>
+<div class="wrap"><dl class="tele-strip">${tele.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></div></section>
+<div class="ch ch--paper cd"><div class="wrap cd-grid"><div class="cd-main">${c.description_md ? `<section aria-labelledby="about-h"><p class="micro cd-k">About this course</p><h2 id="about-h" class="vh">About this course</h2><div class="prose">${renderMarkdown(c.description_md)}</div></section>` : ""}
+<section class="cd-syll" aria-labelledby="curr-h"><header class="cd-syll-h"><p class="micro cd-k">Curriculum</p><h2 id="curr-h">The syllabus</h2><p class="micro">${curr.length} module${curr.length === 1 ? "" : "s"} &middot; ${all.length} lesson${all.length === 1 ? "" : "s"}${mins ? ` &middot; ${mins} min` : ""}</p></header>${syll ? `<ol class="mods">${syll}</ol>` : '<p class="muted">Lessons are being added.</p>'}</section>${await courseResources(env, c.id, has)}</div>
+<aside class="rail" aria-label="Enrolment"><div class="rail-in">${has && all.length ? `<div class="rail-prog"><p class="micro">Your progress <b>${pct}%</b></p><div class="bar"><i style="width:${pct}%"></i></div></div>` : !paid ? `<p class="rail-price">Free</p>` : ""}${cta}<ul class="trust">${trust.map((x) => `<li>${CHECK}<span>${x}</span></li>`).join("")}</ul></div></aside></div></div>`;
+  return render({ ...ctx, bodyClass: "pg-course", title: `${c.title} | Zionstand Academy`, desc: c.summary, body, robots: c.status === "published" ? "" : "noindex", formHosts: payFormHosts(env) });
 }
 
 export async function enroll(env, ctx, slug) {
