@@ -8,8 +8,11 @@ import { createServer } from "node:http";
 import { createHash, createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const WIN = process.platform === "win32";
+const WRANGLER = join(ROOT, "node_modules", "wrangler", "bin", "wrangler.js");
 const STATE = mkdtempSync(join(tmpdir(), "zdt-test-"));
 const PORT = 8790 + Math.floor(Math.random() * 100);
 const B = `http://127.0.0.1:${PORT}`;
@@ -18,7 +21,7 @@ const PW = "Str0ng-pass-123!";
 let dev, mail, mailMode = "fail";
 const sentMail = [];
 
-const wr = (args) => execFileSync("npx", ["wrangler", ...args], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } });
+const wr = (args) => execFileSync(process.execPath, [WRANGLER, ...args], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } });
 const sql = (command) => JSON.parse(wr(["d1", "execute", "zionstand-academy", "--local", "--persist-to", STATE, "--json", "--command", command]))[0].results;
 const h64 = (t) => createHash("sha256").update(t).digest("base64url");
 
@@ -54,14 +57,17 @@ before(async () => {
   writeFileSync(join(STATE, "seed.sql"), SEED);
   wr(["d1", "execute", "zionstand-academy", "--local", "--persist-to", STATE, "--file", join(STATE, "seed.sql")]);
   const vars = { RESEND_API_KEY: "re_local", RESEND_API: `http://127.0.0.1:${mailPort}`, WORKSHOP_JOIN_URL: "https://zoom.us/j/WSSECRET", PAYSTACK_SECRET_KEY: PAYSTACK };
-  dev = spawn("npx", ["wrangler", "dev", "--local", "--persist-to", STATE, "--port", String(PORT), "--ip", "127.0.0.1", ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])], { cwd: ROOT, stdio: "ignore", env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, detached: true });
+  dev = spawn(process.execPath, [WRANGLER, "dev", "--local", "--persist-to", STATE, "--port", String(PORT), "--ip", "127.0.0.1", ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])], { cwd: ROOT, stdio: "ignore", env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, detached: !WIN });
   await waitReady();
 });
 
 after(() => {
-  try { process.kill(-dev.pid); } catch {}
+  try {
+    if (WIN) execFileSync("taskkill", ["/pid", String(dev.pid), "/T", "/F"], { stdio: "ignore" });
+    else process.kill(-dev.pid);
+  } catch {}
   mail?.close();
-  rmSync(STATE, { recursive: true, force: true });
+  try { rmSync(STATE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
 });
 
 // ---------- small HTTP helpers ----------
@@ -304,4 +310,183 @@ test("9. redesign: assets are versioned and cached, pages keep the strict script
   assert.equal(css.status, 200);
   assert.match(css.headers.get("cache-control") || "", /immutable/);
   assert.ok(!(await (await get("/workshop")).text()).includes("WSSECRET"), "workshop page still never shows the join link");
+});
+
+test("10. dec-16 security audit fixes: RBAC, PDF isolation, flash strip, MD img, body cap, IPv6/honeypot, HSTS, pw rotation, refund webhook", async () => {
+  const ti = await csrfFor("/admin/courses", inst);
+  const ta = await csrfFor("/admin/courses", admin);
+
+  // H1: instructor cannot zero out paid course price or delete published modules/lessons, and does not see learner PII
+  await post("/admin/courses/save", { _csrf: ti, id: "3", title: "Paid", slug: "paid", level: "Beginner", price_ngn: "0", status: "published" }, { cookie: inst });
+  assert.equal(sql("SELECT price_ngn FROM courses WHERE id = 3")[0].price_ngn, 5000);
+  await post("/admin/modules/delete", { _csrf: ti, id: "1", course_id: "1" }, { cookie: inst });
+  assert.equal(sql("SELECT COUNT(*) AS n FROM modules WHERE id = 1")[0].n, 1);
+  await post("/admin/lessons/delete", { _csrf: ti, id: "1", course_id: "1" }, { cookie: inst });
+  assert.equal(sql("SELECT COUNT(*) AS n FROM lessons WHERE id = 1")[0].n, 1);
+  for (const p of ["/admin/courses/1", "/admin/courses/1/progress", "/admin/events/1"]) {
+    const html = await (await get(p, inst)).text();
+    assert.ok(!html.includes("ada@x.io") && !html.includes("cy@x.io"), `instructor should not see emails on ${p}`);
+  }
+  // Instructor ?q= search must not leak email-filtered counts
+  const instQ1 = await (await get("/admin/courses/1?q=ada@x.io", inst)).text();
+  const instQ2 = await (await get("/admin/courses/1?q=no-such-email-xyz", inst)).text();
+  assert.equal(instQ1.match(/\d+ learners? enrolled/)?.[0], instQ2.match(/\d+ learners? enrolled/)?.[0], "instructor enrollment count ignores ?q= filter");
+
+  // H3: PDF download served as attachment with X-Frame-Options: DENY and CSP without sandbox
+  const fd = new FormData(); fd.set("_csrf", ta); fd.set("kind", "download"); fd.set("course_id", "1"); fd.set("visibility", "public");
+  fd.set("file", new Blob([new TextEncoder().encode("%PDF-1.4 audit")]), "audit.pdf");
+  const pdf = await (await fetch(B + "/admin/files/upload", { method: "POST", body: fd, headers: { origin: B, cookie: admin, accept: "application/json" } })).json();
+  const pr = await get(pdf.url);
+  assert.equal(pr.status, 200);
+  assert.match(pr.headers.get("content-disposition") || "", /^attachment;/);
+  assert.equal(pr.headers.get("x-frame-options"), "DENY");
+  assert.equal(pr.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'none'");
+
+  // M1: flash banner spoofing via ?next=...%3Fok=FAKE is stripped, and dot-segment open redirects (/.//host, /a/..//host) are blocked
+  const lr = await post("/login", { email: "bob@x.io", password: PW, next: "/dashboard?ok=FAKE%20BANNER" });
+  assert.equal(lr.status, 303);
+  assert.equal(lr.headers.get("location"), "/dashboard");
+  assert.ok(!(lr.headers.get("set-cookie") || "").includes("__Host-flash="), "login next must not forge flash cookie");
+  const or1 = await post("/login", { email: "bob@x.io", password: PW, next: "/.//evil.example" });
+  assert.equal(or1.status, 303);
+  assert.equal(or1.headers.get("location"), "/dashboard", "normalized /.//host must not open-redirect");
+  const or2 = await post("/admin/files/update", { _csrf: ta, id: "99999", back: "/a/..//evil.example" }, { cookie: admin });
+  assert.equal(or2.headers.get("location"), "/admin/courses", "normalized safeBack must not open-redirect");
+
+  // M2: student Markdown external images are not rendered in /admin/reviews
+  const tada = await csrfFor("/courses/assign", ada);
+  await post("/courses/assign/enroll", { _csrf: tada }, { cookie: ada });
+  await post("/learn/assign/m/3/assignment", { _csrf: tada, body_md: "![pixel](https://evil.example/px.png) Clean answer text", link: "" }, { cookie: ada });
+  const revHtml = await (await get("/admin/reviews?status=submitted", admin)).text();
+  assert.ok(revHtml.includes("Clean answer text"));
+  assert.ok(!revHtml.includes("evil.example/px.png"), "student markdown image must not render as img");
+
+  // M3: no-referrer on token-bearing pages
+  assert.equal((await get("/reset?token=invalid123")).headers.get("referrer-policy"), "no-referrer");
+  assert.equal((await get("/email/off?t=invalid123")).headers.get("referrer-policy"), "no-referrer");
+
+  // M4: request body size cap returns 413 for both declared Content-Length and chunked streams without Content-Length
+  const big = await fetch(B + "/login", { method: "POST", body: "a=" + "x".repeat(70000), headers: { "content-type": "application/x-www-form-urlencoded", origin: B } });
+  assert.equal(big.status, 413);
+  const bigStream = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode("a=" + "x".repeat(70000))); c.close(); } });
+  const bigChunked = await fetch(B + "/login", { method: "POST", body: bigStream, duplex: "half", headers: { "content-type": "application/x-www-form-urlencoded", origin: B } });
+  assert.equal(bigChunked.status, 413, "chunked body without Content-Length must also be capped");
+  // Anonymous chunked upload to /admin/files/upload is rejected with 403 before buffering 55 MiB
+  const anonUpload = await fetch(B + "/admin/files/upload", { method: "POST", body: new ReadableStream({ start(c) { c.enqueue(new Uint8Array(70000)); c.close(); } }), duplex: "half", headers: { origin: B } });
+  assert.equal(anonUpload.status, 403, "anonymous admin upload rejected before body buffering");
+
+  // M5: IPv6 /64 normalization shares login rate limit (15/15min per IP) + /events honeypot drops bots silently
+  let lastV6;
+  for (let i = 1; i <= 16; i++) lastV6 = await post("/login", { email: `v6user${i}@x.io`, password: "wrong" }, { headers: { "cf-connecting-ip": `2001:db8:aaaa:bbbb::${i}` } });
+  assert.equal(lastV6.status, 429);
+  const hp = await post("/events/web1/register", { name: "Bot", email: "bot@x.io", consent: "1", website: "https://spam.example" });
+  assert.equal(hp.status, 200);
+  assert.equal(sql("SELECT COUNT(*) AS n FROM event_signups WHERE email = 'bot@x.io'")[0].n, 0);
+
+  // M6: HSTS header, weak password denylist, password change rotates session, refund.processed revokes paid enrollment
+  assert.match((await get("/")).headers.get("strict-transport-security") || "", /max-age=31536000/);
+  const weak = await post("/signup", { name: "Weak", email: "weak@x.io", password: "Password123!", next: "", consent: "1" });
+  assert.equal(weak.status, 400);
+
+  const tbob = await csrfFor("/account", bob);
+  const newPw = "N3w-Str0ng-Pass-99!";
+  const pwRes = await post("/account", { _csrf: tbob, current: PW, password: newPw, password2: newPw }, { cookie: bob });
+  assert.equal(pwRes.status, 303);
+  const newBob = (pwRes.headers.get("set-cookie") || "").match(/__Host-session=[^;]+/)?.[0];
+  assert.ok(newBob && newBob !== bob, "password change issues fresh rotated session cookie");
+  assert.equal((await get("/dashboard", bob)).status, 303, "old session invalidated after password change");
+  assert.equal((await get("/dashboard", newBob)).status, 200, "rotated session stays valid");
+  assert.ok(sql(`SELECT COUNT(*) AS n FROM audit WHERE user_id = ${id("bob@x.io")} AND action = 'password_changed'`)[0].n >= 1);
+
+  const paidRef = sql("SELECT reference, user_id, course_id, amount_kobo FROM orders WHERE status = 'paid' LIMIT 1")[0];
+  assert.ok(paidRef, "paid order exists from test 4b");
+  const sendRefund = async (payload) => {
+    const body = JSON.stringify({ event: "refund.processed", data: payload });
+    const sig = createHmac("sha512", PAYSTACK).update(body).digest("hex");
+    return fetch(B + "/webhooks/paystack", { method: "POST", body, headers: { "content-type": "application/json", "x-paystack-signature": sig } });
+  };
+  const part1 = Math.floor(paidRef.amount_kobo / 2);
+  const part2 = paidRef.amount_kobo - part1;
+  // Partial refund keeps paid enrollment intact; duplicate delivery is idempotent
+  assert.equal((await sendRefund({ id: "ref_1", transaction_reference: paidRef.reference, amount: part1 })).status, 200);
+  assert.equal((await sendRefund({ id: "ref_1", transaction_reference: paidRef.reference, amount: part1 })).status, 200);
+  assert.equal(sql(`SELECT note FROM orders WHERE reference = '${paidRef.reference}'`)[0].note, `partial_refund:${part1}/${paidRef.amount_kobo}`);
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ${paidRef.user_id} AND course_id = ${paidRef.course_id} AND source = 'paid'`)[0].n, 1, "partial refund must not revoke access");
+  // Second partial refund bringing cumulative total >= amount_kobo revokes paid enrollment
+  assert.equal((await sendRefund({ id: "ref_2", transaction_reference: paidRef.reference, amount: part2 })).status, 200);
+  assert.equal(sql(`SELECT note FROM orders WHERE reference = '${paidRef.reference}'`)[0].note, "refunded");
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ${paidRef.user_id} AND course_id = ${paidRef.course_id} AND source = 'paid'`)[0].n, 0);
+  // Callback reports refunded state instead of active paid access
+  const cbRef = await (await get(`/payment/callback?reference=${paidRef.reference}`)).text();
+  assert.match(cbRef, /Payment refunded/);
+  // Full refund on a pending order is terminal: delayed charge.success cannot grant access
+  const pendRef = "zs_refund_before_charge_01";
+  sql(`INSERT INTO orders (reference, user_id, email, course_id, course_title, amount_kobo, currency, status) VALUES ('${pendRef}', ${paidRef.user_id}, 'ada@x.io', 3, 'Paid', 500000, 'NGN', 'pending')`);
+  assert.equal((await sendRefund({ id: "ref_pend_1", transaction_reference: pendRef, amount: 500000 })).status, 200);
+  const chargeBody = JSON.stringify({ event: "charge.success", data: { id: 99901, reference: pendRef, status: "success", amount: 500000, currency: "NGN" } });
+  const chargeSig = createHmac("sha512", PAYSTACK).update(chargeBody).digest("hex");
+  assert.equal((await fetch(B + "/webhooks/paystack", { method: "POST", body: chargeBody, headers: { "content-type": "application/json", "x-paystack-signature": chargeSig } })).status, 200);
+  assert.equal(sql(`SELECT status, note FROM orders WHERE reference = '${pendRef}'`)[0].status, "pending", "delayed charge must not flip refunded pending order to paid");
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ${paidRef.user_id} AND course_id = 3 AND source = 'paid'`)[0].n, 0, "delayed charge on refunded order must not grant access");
+  // Preserving access when another active paid order covers the same course
+  const dup1 = "zs_dup_paid_0000000001", dup2 = "zs_dup_paid_0000000002";
+  sql(`INSERT INTO orders (reference, user_id, email, course_id, course_title, amount_kobo, currency, status) VALUES ('${dup1}', ${paidRef.user_id}, 'ada@x.io', 3, 'Paid', 500000, 'NGN', 'paid'), ('${dup2}', ${paidRef.user_id}, 'ada@x.io', 3, 'Paid', 500000, 'NGN', 'paid')`);
+  sql(`INSERT OR REPLACE INTO enrollments (user_id, course_id, source) VALUES (${paidRef.user_id}, 3, 'paid')`);
+  assert.equal((await sendRefund({ id: "ref_dup_1", transaction_reference: dup1, amount: 500000 })).status, 200);
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ${paidRef.user_id} AND course_id = 3 AND source = 'paid'`)[0].n, 1, "access preserved while second paid order remains active");
+
+  // L3: CSV endpoints include nosniff and noindex
+  for (const p of ["/admin/courses/1/progress.csv", "/admin/events/1/registrations.csv"]) {
+    const cr = await get(p, admin);
+    assert.equal(cr.status, 200, p);
+    assert.equal(cr.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(cr.headers.get("x-robots-tag"), "noindex");
+  }
+});
+
+test("11. account lockout works with IP rate limit: distributed lock, progressive backoff, no enumeration, reset unlocks", async () => {
+  await signup("Lock User", "lockuser@x.io");
+  await signup("Other User", "other@x.io");
+
+  // 4 failures from 4 distinct IPs -> 401; 5th failure from 5th IP -> 429 lockout with Retry-After (~900s)
+  for (let i = 1; i <= 4; i++) {
+    const r = await post("/login", { email: "lockuser@x.io", password: "wrong" }, { headers: { "cf-connecting-ip": `10.50.0.${i}` } });
+    assert.equal(r.status, 401, `attempt ${i} should be 401`);
+  }
+  const locked = await post("/login", { email: "lockuser@x.io", password: "wrong" }, { headers: { "cf-connecting-ip": "10.50.0.5" } });
+  assert.equal(locked.status, 429, "5th failure triggers account lockout");
+  const ra1 = Number(locked.headers.get("retry-after"));
+  assert.ok(ra1 >= 850 && ra1 <= 900, `expected ~900s Retry-After, got ${ra1}`);
+  assert.ok(sql(`SELECT COUNT(*) AS n FROM audit WHERE user_id = ${id("lockuser@x.io")} AND action = 'account_locked'`)[0].n >= 1);
+
+  // Even the RIGHT password from a 6th IP is blocked while locked; a different account still logs in fine
+  const blockedRight = await post("/login", { email: "lockuser@x.io", password: PW }, { headers: { "cf-connecting-ip": "10.50.0.6" } });
+  assert.equal(blockedRight.status, 429, "valid password blocked during active lockout");
+  const otherOk = await post("/login", { email: "other@x.io", password: PW }, { headers: { "cf-connecting-ip": "10.50.0.7" } });
+  assert.equal(otherOk.status, 303, "unrelated account unaffected by another account's lockout");
+
+  // Non-existent email follows the exact same 5-attempt lockout curve (no enumeration oracle)
+  let ghostLast;
+  for (let i = 1; i <= 5; i++) ghostLast = await post("/login", { email: "ghost-lock@x.io", password: "wrong" }, { headers: { "cf-connecting-ip": `10.51.0.${i}` } });
+  assert.equal(ghostLast.status, 429, "non-existent email locks identically to prevent enumeration");
+
+  // Progressive backoff: expire 1st lockout, then 5 more failures -> 2nd lockout doubles to ~1800s (30 min)
+  sql("UPDATE account_lockouts SET locked_until = 1 WHERE email = 'lockuser@x.io'");
+  let secondLock;
+  for (let i = 1; i <= 5; i++) secondLock = await post("/login", { email: "lockuser@x.io", password: "wrong" }, { headers: { "cf-connecting-ip": `10.52.0.${i}` } });
+  assert.equal(secondLock.status, 429);
+  const ra2 = Number(secondLock.headers.get("retry-after"));
+  assert.ok(ra2 >= 1750 && ra2 <= 1800, `expected ~1800s progressive Retry-After, got ${ra2}`);
+  assert.equal(sql("SELECT lockout_count FROM account_lockouts WHERE email = 'lockuser@x.io'")[0].lockout_count, 2);
+
+  // Password reset clears the lockout immediately so the legitimate user can regain access
+  const uid = id("lockuser@x.io");
+  const rawTok = "unlock-tok-123456";
+  sql(`INSERT INTO setup_tokens (hash, role, expires_at) VALUES ('${h64(rawTok)}', 'reset:${uid}', 9999999999)`);
+  const resetPw = "Unl0cked-Pass-2026!";
+  const rr = await post("/reset", { token: rawTok, password: resetPw, password2: resetPw });
+  assert.equal(rr.status, 303, "password reset succeeds while locked");
+  assert.equal(sql("SELECT COUNT(*) AS n FROM account_lockouts WHERE email = 'lockuser@x.io'")[0].n, 0, "reset clears lockout state");
+  const afterReset = await post("/login", { email: "lockuser@x.io", password: resetPw }, { headers: { "cf-connecting-ip": "10.53.0.1" } });
+  assert.equal(afterReset.status, 303, "login succeeds immediately after password reset");
 });

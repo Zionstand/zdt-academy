@@ -11,6 +11,7 @@ export function htmlResponse(body, status = 200, headers = {}) {
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY",
       "referrer-policy": "strict-origin-when-cross-origin",
+      "strict-transport-security": "max-age=31536000; includeSubDomains",
       ...headers,
     },
   });

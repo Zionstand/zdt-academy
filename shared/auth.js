@@ -51,10 +51,14 @@ export async function dummyVerify(password) {
   await verifyPassword(password, { pw_hash: dummy.hash, pw_salt: dummy.salt, iterations: dummy.iterations });
 }
 
+const WEAK_PASSWORDS = new Set(["password123", "password1234", "1234567890", "0123456789", "qwerty1234", "qwertyuiop", "admin12345", "letmein123", "welcome123", "iloveyou12", "abcdefghij", "zionstand1", "zionstand123"]);
+
 export function passwordProblem(pw) {
   if (typeof pw !== "string" || pw.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters.`;
   if (pw.length > 200) return "Password is too long.";
   if (/^(.)\1+$/.test(pw)) return "Choose a less repetitive password.";
+  const norm = pw.trim().toLowerCase();
+  if (WEAK_PASSWORDS.has(norm) || WEAK_PASSWORDS.has(norm.replace(/[^a-z0-9]/g, ""))) return "Choose a less common password.";
   return "";
 }
 
@@ -129,6 +133,98 @@ export async function clearFailures(db, key) {
   await db.prepare("DELETE FROM login_attempts WHERE key = ?").bind(key).run();
 }
 
+// Stateful progressive account lockout (keyed by normalized email to prevent user-enumeration oracles).
+export const LOCKOUT_THRESHOLD = 5;
+export const LOCKOUT_BASE_SEC = 900; // 15 min -> 30 min -> 60 min cap
+export const LOCKOUT_MAX_SEC = 3600;
+const LOCKOUT_DECAY_SEC = 86400;
+
+const LOCKOUT_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS account_lockouts (
+    email TEXT PRIMARY KEY,
+    failed_count INTEGER NOT NULL DEFAULT 0,
+    locked_until INTEGER NOT NULL DEFAULT 0,
+    lockout_count INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_account_lockouts_updated ON account_lockouts(updated_at)",
+];
+let lockoutTableReady = false;
+async function ensureLockoutTable(db) {
+  if (lockoutTableReady) return;
+  await db.batch(LOCKOUT_SCHEMA.map((s) => db.prepare(s)));
+  lockoutTableReady = true;
+}
+
+const lockoutDuration = (count) => Math.min(LOCKOUT_MAX_SEC, LOCKOUT_BASE_SEC * (2 ** Math.max(0, Math.min(count - 1, 4))));
+
+export async function getAccountLockout(db, email) {
+  const key = String(email || "").trim().toLowerCase();
+  if (!key) return { locked: false, retryAfter: 0, failedCount: 0, lockoutCount: 0 };
+  await ensureLockoutTable(db);
+  const now = Math.floor(Date.now() / 1000);
+  const row = await db.prepare("SELECT failed_count, locked_until, lockout_count, updated_at FROM account_lockouts WHERE email = ?").bind(key).first();
+  if (!row) return { locked: false, retryAfter: 0, failedCount: 0, lockoutCount: 0 };
+  if (row.locked_until > now) return { locked: true, retryAfter: row.locked_until - now, failedCount: row.failed_count, lockoutCount: row.lockout_count };
+  return { locked: false, retryAfter: 0, failedCount: row.updated_at < now - LOCKOUT_DECAY_SEC ? 0 : row.failed_count, lockoutCount: row.updated_at < now - LOCKOUT_DECAY_SEC ? 0 : row.lockout_count };
+}
+
+export async function recordAccountFailure(db, email, threshold = LOCKOUT_THRESHOLD) {
+  const key = String(email || "").trim().toLowerCase();
+  if (!key) return { locked: false, justLocked: false, retryAfter: 0, failedCount: 0, lockoutCount: 0, durationSec: 0 };
+  await ensureLockoutTable(db);
+  const now = Math.floor(Date.now() / 1000);
+  const cutoff = now - LOCKOUT_DECAY_SEC;
+  // Atomic single-statement upsert avoids race conditions under concurrent login bursts and preserves an active lockout.
+  const row = await db.prepare(`
+    INSERT INTO account_lockouts (email, failed_count, locked_until, lockout_count, updated_at)
+    VALUES (?1, CASE WHEN ?4 <= 1 THEN 0 ELSE 1 END, CASE WHEN ?4 <= 1 THEN ?2 + ?5 ELSE 0 END, CASE WHEN ?4 <= 1 THEN 1 ELSE 0 END, ?2)
+    ON CONFLICT(email) DO UPDATE SET
+      failed_count = CASE
+        WHEN account_lockouts.locked_until > ?2 THEN account_lockouts.failed_count
+        WHEN (CASE WHEN account_lockouts.locked_until <= ?2 AND account_lockouts.updated_at < ?3 THEN 0 ELSE account_lockouts.failed_count END) + 1 >= ?4 THEN 0
+        ELSE (CASE WHEN account_lockouts.locked_until <= ?2 AND account_lockouts.updated_at < ?3 THEN 0 ELSE account_lockouts.failed_count END) + 1
+      END,
+      lockout_count = CASE
+        WHEN account_lockouts.locked_until > ?2 THEN account_lockouts.lockout_count
+        WHEN (CASE WHEN account_lockouts.locked_until <= ?2 AND account_lockouts.updated_at < ?3 THEN 0 ELSE account_lockouts.failed_count END) + 1 >= ?4
+          THEN (CASE WHEN account_lockouts.locked_until <= ?2 AND account_lockouts.updated_at < ?3 THEN 0 ELSE account_lockouts.lockout_count END) + 1
+        ELSE (CASE WHEN account_lockouts.locked_until <= ?2 AND account_lockouts.updated_at < ?3 THEN 0 ELSE account_lockouts.lockout_count END)
+      END,
+      locked_until = CASE
+        WHEN account_lockouts.locked_until > ?2 THEN account_lockouts.locked_until
+        WHEN (CASE WHEN account_lockouts.locked_until <= ?2 AND account_lockouts.updated_at < ?3 THEN 0 ELSE account_lockouts.failed_count END) + 1 >= ?4
+          THEN ?2 + CASE
+            WHEN (CASE WHEN account_lockouts.locked_until <= ?2 AND account_lockouts.updated_at < ?3 THEN 0 ELSE account_lockouts.lockout_count END) + 1 <= 1 THEN ?5
+            WHEN (CASE WHEN account_lockouts.locked_until <= ?2 AND account_lockouts.updated_at < ?3 THEN 0 ELSE account_lockouts.lockout_count END) + 1 = 2 THEN ?6
+            ELSE ?7
+          END
+        ELSE 0
+      END,
+      updated_at = ?2
+    RETURNING failed_count, locked_until, lockout_count
+  `).bind(key, now, cutoff, threshold, LOCKOUT_BASE_SEC, Math.min(LOCKOUT_MAX_SEC, LOCKOUT_BASE_SEC * 2), LOCKOUT_MAX_SEC).first();
+  await db.prepare("DELETE FROM account_lockouts WHERE locked_until <= ?1 AND updated_at < ?2").bind(now, cutoff).run();
+  const locked = !!row && row.locked_until > now;
+  const durationSec = locked ? lockoutDuration(row.lockout_count) : 0;
+  const justLocked = locked && row.locked_until === now + durationSec;
+  return {
+    locked,
+    justLocked,
+    retryAfter: locked ? row.locked_until - now : 0,
+    failedCount: row?.failed_count || 0,
+    lockoutCount: row?.lockout_count || 0,
+    durationSec,
+  };
+}
+
+export async function clearAccountLockout(db, email) {
+  const key = String(email || "").trim().toLowerCase();
+  if (!key) return;
+  await ensureLockoutTable(db);
+  await db.prepare("DELETE FROM account_lockouts WHERE email = ?").bind(key).run();
+}
+
 // Single-use setup links: only the hash of the token is stored.
 export async function createSetupToken(db, role = "admin", ttlHours = 24) {
   const token = randomToken(32);
@@ -147,4 +243,22 @@ export async function consumeSetupToken(db, token) {
 }
 
 export const emailOk = (e) => typeof e === "string" && e.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
-export const clientIp = (request) => request.headers.get("cf-connecting-ip") || "unknown";
+
+// Normalize IPv6 addresses to their /64 prefix so callers cannot rotate /128 host addresses to bypass IP rate limits.
+export function normalizeIp(raw) {
+  const ip = String(raw || "").trim().split("%")[0].toLowerCase();
+  if (!ip) return "unknown";
+  if (!ip.includes(":")) return ip;
+  const v4m = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4m) return v4m[1];
+  const parts = ip.split("::");
+  if (parts.length > 2) return ip;
+  const left = parts[0] ? parts[0].split(":").filter(Boolean) : [];
+  const right = parts[1] ? parts[1].split(":").filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if (missing < 0) return ip;
+  const full = [...left, ...Array(missing).fill("0"), ...right].slice(0, 8);
+  return full.slice(0, 4).map((g) => g.padStart(4, "0")).join(":") + "::/64";
+}
+
+export const clientIp = (request) => normalizeIp(request.headers.get("cf-connecting-ip"));
