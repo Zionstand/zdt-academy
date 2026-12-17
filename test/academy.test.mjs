@@ -379,13 +379,13 @@ test("10. dec-16 security audit fixes: RBAC, PDF isolation, flash strip, MD img,
   let lastV6;
   for (let i = 1; i <= 16; i++) lastV6 = await post("/login", { email: `v6user${i}@x.io`, password: "wrong" }, { headers: { "cf-connecting-ip": `2001:db8:aaaa:bbbb::${i}` } });
   assert.equal(lastV6.status, 429);
-  const hp = await post("/events/web1/register", { name: "Bot", email: "bot@x.io", website: "https://spam.example" });
+  const hp = await post("/events/web1/register", { name: "Bot", email: "bot@x.io", consent: "1", website: "https://spam.example" });
   assert.equal(hp.status, 200);
   assert.equal(sql("SELECT COUNT(*) AS n FROM event_signups WHERE email = 'bot@x.io'")[0].n, 0);
 
   // M6: HSTS header, weak password denylist, password change rotates session, refund.processed revokes paid enrollment
   assert.match((await get("/")).headers.get("strict-transport-security") || "", /max-age=31536000/);
-  const weak = await post("/signup", { name: "Weak", email: "weak@x.io", password: "Password123!", next: "" });
+  const weak = await post("/signup", { name: "Weak", email: "weak@x.io", password: "Password123!", next: "", consent: "1" });
   assert.equal(weak.status, 400);
 
   const tbob = await csrfFor("/account", bob);
