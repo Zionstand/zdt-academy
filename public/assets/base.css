@@ -21,7 +21,12 @@ p{text-wrap:pretty}
 .eyebrow{color:var(--crimson)}
 
 /* ---------- header ---------- */
-.hdr{position:sticky;top:0;z-index:40;height:var(--hdr);color:var(--on-d);background:rgba(7,8,12,.78);-webkit-backdrop-filter:blur(16px) saturate(140%);backdrop-filter:blur(16px) saturate(140%);border-bottom:1px solid transparent;transition:border-color .4s var(--ease),background .4s var(--ease)}
+/* The blur lives on a pseudo-element: backdrop-filter on .hdr itself would make it the containing block
+   for the fixed mobile drawer, which then collapsed to the header height and slid under the page. */
+.hdr{position:sticky;top:0;z-index:60;height:var(--hdr);color:var(--on-d);isolation:isolate;border-bottom:1px solid transparent;transition:border-color .4s var(--ease)}
+.hdr::before{content:"";position:absolute;inset:0;z-index:-1;background:rgba(21,21,18,.82);-webkit-backdrop-filter:blur(16px) saturate(140%);backdrop-filter:blur(16px) saturate(140%)}
+.hdr:has(.drawer[open])::before{background:var(--void)}
+@media(max-width:960px){html:has(.drawer[open]){overflow:hidden}}
 .hdr.is-scrolled,.no-js .hdr{border-bottom-color:var(--hair-d)}
 .hdr .wrap{height:100%;display:flex;align-items:center;gap:var(--s5)}
 .brand{display:flex;align-items:center;gap:10px;color:var(--on-d);text-decoration:none;flex:none}
@@ -39,11 +44,11 @@ p{text-wrap:pretty}
 .drawer summary::-webkit-details-marker{display:none}
 .drawer summary i{position:relative;width:18px;height:9px;border-top:1px solid currentColor;border-bottom:1px solid currentColor;transition:transform .3s var(--ease)}
 .drawer[open] summary i{transform:scaleY(.01)}
-.drawer-panel{position:fixed;inset:var(--hdr) 0 0 0;background:var(--void);border-top:1px solid var(--hair-d);padding:var(--s5) var(--gutter) var(--s7);overflow-y:auto;display:flex;flex-direction:column}
+.drawer-panel{position:fixed;inset:var(--hdr) 0 0 0;z-index:60;overscroll-behavior:contain;background:var(--void);border-top:1px solid var(--hair-d);padding:var(--s5) var(--gutter) var(--s7);overflow-y:auto;display:flex;flex-direction:column}
 .drawer-panel a,.drawer-panel button{display:flex;justify-content:space-between;align-items:baseline;width:100%;text-align:left;padding:18px 0;border:0;border-bottom:1px solid var(--hair-d);background:none;color:var(--on-d);font:700 1.9rem/1.1 var(--f-display);letter-spacing:-.05em;text-decoration:none;cursor:pointer}
 .drawer-panel a small,.drawer-panel button small{font:500 .66rem var(--f-mono);letter-spacing:.14em;color:var(--on-d-3)}
 .drawer-panel form{display:contents}
-.drawer-panel .btn{margin-top:var(--s6);justify-content:center;font:600 1rem var(--f-sans);border:0;padding:16px}
+.drawer-panel .btn{background:var(--bg);color:#fff;margin-top:var(--s6);justify-content:center;font:600 1rem var(--f-sans);border:0;padding:16px}
 @media(max-width:960px){.nav{display:none}.drawer{display:block}:root{--hdr:58px}}
 @media(prefers-reduced-motion:no-preference){.drawer[open] .drawer-panel{animation:drop .45s var(--ease)}}
 @keyframes drop{from{opacity:0;transform:translateY(-8px)}}
@@ -92,7 +97,7 @@ a.card{text-decoration:none;color:inherit;display:flex;flex-direction:column;tra
 .split{display:grid;grid-template-columns:1.5fr 1fr;gap:clamp(24px,4vw,56px);align-items:start}
 .authbox{max-width:440px;margin:8vh auto;padding:0 16px}.authbox .card{padding:32px}.authbox h1{font-size:2.4rem}
 .prose{max-width:68ch;font-size:1.0625rem;line-height:1.75}.prose h2{font-size:clamp(1.6rem,1.3rem + 1vw,2.1rem);margin:1.6em 0 .5em}.prose h3{margin:1.4em 0 .4em}.prose p,.prose li{margin:.75em 0}.prose ul,.prose ol{padding-left:1.3em}.prose img{border-radius:var(--r);margin:1.2em 0}
-.prose pre{background:var(--slate);color:var(--on-d);padding:16px 18px;border-radius:var(--r);overflow:auto;font-size:.88rem}.prose code{font:.9em var(--f-code)}.prose :not(pre)>code{background:var(--stone);padding:.1em .35em;border-radius:3px}
+.prose pre{background:var(--slate);color:var(--on-d);padding:16px 18px;border-radius:var(--r);overflow:auto;font-size:.88rem}.prose code{font:.9em var(--f-code)}.prose :not(pre)>code{background:var(--stone);padding:.1em .35em;border-radius:0}
 .prose blockquote{border-left:2px solid var(--crimson);padding:.2em 0 .2em 1.1em;color:var(--ink-2);font:700 1.3rem/1.45 var(--f-display)}
 .video{aspect-ratio:16/9;background:#000;border-radius:var(--r);overflow:hidden;margin-bottom:22px}.video iframe,.video video{width:100%;height:100%;border:0}
 .lesson-layout{display:grid;grid-template-columns:300px 1fr;gap:32px;align-items:start}

@@ -12,7 +12,7 @@ import { sendTemplate, siteUrl, later } from "./mail.js";
 
 export const TYPES = {
   webinar: { label: "Webinar", color: "#0f6b8f" },
-  workshop: { label: "Workshop", color: "#c0141f" },
+  workshop: { label: "Workshop", color: "#cf2634" },
   training: { label: "Training", color: "#6b4fa0" },
   conference: { label: "Conference", color: "#8a6508" },
   mentorship: { label: "Mentorship", color: "#16794c" },
@@ -45,14 +45,14 @@ const pill = (t) => `<span class="evpill" style="background:${typeInfo(t).color}
 const priceText = (e) => (e.price_ngn > 0 ? ngn(e.price_ngn) : "Free");
 const countFor = async (env, id) => (await env.DB.prepare("SELECT COUNT(*) AS n FROM event_signups WHERE event_id = ?").bind(id).first()).n;
 
-export const EVENTS_CSS = `.evpill{display:inline-block;padding:3px 11px;border-radius:99px;font:600 .72rem var(--body);color:#fff}
-.evrow{display:flex;gap:20px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid #e6e0d6;border-radius:16px;padding:18px 20px;margin-bottom:14px;text-decoration:none;color:inherit}
+export const EVENTS_CSS = `.evpill{display:inline-block;padding:3px 11px;border-radius:0;font:600 .72rem var(--body);color:#fff}
+.evrow{display:flex;gap:20px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid #d8d3c8;border-radius:0;padding:18px 20px;margin-bottom:14px;text-decoration:none;color:inherit}
 .evdate{flex:0 0 76px;text-align:center;line-height:1.05}.evdate b{display:block;font:600 2.3rem var(--head)}.evdate span{font-size:.8rem;color:var(--muted)}
 .evbody{flex:1 1 280px;min-width:0}.evbody h3{margin:6px 0 4px}.evcta{flex:0 1 200px}
-.evfilters{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 20px}.evfilters a{padding:8px 14px;border-radius:99px;background:#fff;border:1px solid #d9d2c6;text-decoration:none;color:var(--text);font-size:.88rem;font-weight:600}.evfilters a.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.evfilters{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 20px}.evfilters a{padding:8px 14px;border-radius:0;background:#fff;border:1px solid #d9d2c6;text-decoration:none;color:var(--text);font-size:.88rem;font-weight:600}.evfilters a.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.cal .dow{font-size:.75rem;color:var(--muted);font-weight:600;padding:4px}
-.cal .day{min-height:96px;background:#fff;border:1px solid #eee8dc;border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:4px;font-size:.78rem}.cal .day.out{background:transparent;border-color:transparent}.cal .day.today{border-color:var(--red)}
-.cal .day a{display:block;color:#fff;text-decoration:none;border-radius:6px;padding:3px 6px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
+.cal .day{min-height:96px;background:#fff;border:1px solid #e8e3d9;border-radius:0;padding:6px;display:flex;flex-direction:column;gap:4px;font-size:.78rem}.cal .day.out{background:transparent;border-color:transparent}.cal .day.today{border-color:var(--red)}
+.cal .day a{display:block;color:#fff;text-decoration:none;border-radius:0;padding:3px 6px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
 .calwrap{overflow-x:auto}.calwrap .cal{min-width:640px}
 @media(max-width:560px){.evdate{flex-basis:60px}.evdate b{font-size:1.8rem}}`;
 
