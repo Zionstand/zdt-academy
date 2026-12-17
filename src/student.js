@@ -78,7 +78,7 @@ export async function coursePage(env, ctx, slug) {
 <div class="wrap"><dl class="tele-strip">${tele.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></div></section>
 <div class="ch ch--paper cd"><div class="wrap cd-grid"><div class="cd-main">${c.description_md ? `<section aria-labelledby="about-h"><p class="micro cd-k">About this course</p><h2 id="about-h" class="vh">About this course</h2><div class="prose">${renderMarkdown(c.description_md)}</div></section>` : ""}
 <section class="cd-syll" aria-labelledby="curr-h"><header class="cd-syll-h"><p class="micro cd-k">Curriculum</p><h2 id="curr-h">The syllabus</h2><p class="micro">${curr.length} module${curr.length === 1 ? "" : "s"} &middot; ${all.length} lesson${all.length === 1 ? "" : "s"}${mins ? ` &middot; ${mins} min` : ""}</p></header>${syll ? `<ol class="mods">${syll}</ol>` : '<p class="muted">Lessons are being added.</p>'}</section>${await courseResources(env, c.id, has)}</div>
-<aside class="rail" aria-label="Enrolment"><div class="rail-in">${has && all.length ? `<div class="rail-prog"><p class="micro">Your progress <b>${pct}%</b></p><div class="bar"><i style="width:${pct}%"></i></div></div>` : !paid ? `<p class="rail-price">Free</p>` : ""}${cta}<ul class="trust">${trust.map((x) => `<li>${CHECK}<span>${x}</span></li>`).join("")}</ul></div></aside></div></div>`;
+<aside class="rail" aria-label="Enrolment"><div class="rail-in">${has && all.length ? `<div class="rail-prog"><p class="micro">Your progress <b>${pct}%</b></p><div class="bar"><i style="width:${pct}%"></i></div></div>` : !paid ? `<p class="rail-price">Free</p>` : ""}${cta}<ul class="trust">${trust.map((x) => `<li>${CHECK}<span>${x}</span></li>`).join("")}</ul>${paid ? `<p class="rail-legal">Before you pay, read our <a href="/refunds">refund policy</a> and <a href="/terms">terms</a>.</p>` : ""}</div></aside></div></div>`;
   return render({ ...ctx, bodyClass: "pg-course", title: `${c.title} | Zionstand Academy`, desc: c.summary, body, robots: c.status === "published" ? "" : "noindex", formHosts: payFormHosts(env) });
 }
 
@@ -120,7 +120,7 @@ export async function lessonPage(env, ctx, slug, lessonId) {
   const complete = has && ctx.session
     ? `<form method="post" action="/learn/${esc(slug)}/${lesson.id}/complete" style="display:inline">${csrf(ctx.session)}<button class="btn ${isDone ? "sec" : ""}" type="submit">${isDone ? "Completed. Undo" : "Mark complete"}</button></form>`
     : `<a class="btn" href="/courses/${esc(slug)}">Enrol to track progress</a>`;
-  const body = `<section class="section"><div class="wrap"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><div class="lesson-layout" style="margin-top:14px"><nav class="syll" aria-label="Course lessons"><details open class="syll-d"><summary>Course lessons</summary>${side}</details></nav><article><h1 style="font-size:clamp(1.6rem,3.4vw,2.4rem);margin-bottom:18px">${esc(lesson.title)}</h1>${videoEmbed(lesson.video_url)}${mod && mod.lessons[0]?.id === lesson.id ? activityCard(slug, curr.indexOf(mod) + 1) : ""}<div class="prose">${renderMarkdown(lesson.body_md)}</div>${await lessonDownloads(env, lesson.id, has)}<div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #d8d3c8"><div>${prev && (has || prev.free_preview) ? `<a class="btn sec sm" href="/learn/${esc(slug)}/${prev.id}">&larr; Previous</a>` : ""}</div><div class="row">${complete}${toCheckpoint ? `<a class="btn sm" href="/learn/${esc(slug)}/m/${mod.id}">Module checkpoint &rarr;</a>` : next && (has || next.free_preview) ? `<a class="btn sm" href="/learn/${esc(slug)}/${next.id}">Next &rarr;</a>` : ""}</div></div></article></div></div></section>`;
+  const body = `<section class="section"><div class="wrap"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><div class="lesson-layout" style="margin-top:14px"><nav class="syll" aria-label="Course lessons"><details open class="syll-d"><summary>Course lessons</summary>${side}</details></nav><article><h1 style="font-size:clamp(1.6rem,3.4vw,2.4rem);margin-bottom:18px">${esc(lesson.title)}</h1>${videoEmbed(lesson.video_url)}${mod && mod.lessons[0]?.id === lesson.id ? activityCard(slug, curr.indexOf(mod) + 1) : ""}<div class="prose lesson-prose">${renderMarkdown(lesson.body_md)}</div>${await lessonDownloads(env, lesson.id, has)}<div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #d8d3c8"><div>${prev && (has || prev.free_preview) ? `<a class="btn sec sm" href="/learn/${esc(slug)}/${prev.id}">&larr; Previous</a>` : ""}</div><div class="row">${complete}${toCheckpoint ? `<a class="btn sm" href="/learn/${esc(slug)}/m/${mod.id}">Module checkpoint &rarr;</a>` : next && (has || next.free_preview) ? `<a class="btn sm" href="/learn/${esc(slug)}/${next.id}">Next &rarr;</a>` : ""}</div></div></article></div></div></section>`;
   return render({ ...ctx, title: `${lesson.title} | ${c.title}`, body, desc: c.summary });
 }
 
@@ -204,7 +204,18 @@ export async function signupPost(request, env, ctx) {
   const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role) VALUES (?, ?, ?, ?, ?, 'student')").bind(email, name, h.hash, h.salt, h.iterations).run();
   await audit(env, r.meta.last_row_id, "signup", email);
   await later(ctx, sendTemplate(env, "welcome", { id: r.meta.last_row_id, email, name }, { link: `${siteUrl(env)}/` }, { dedupe: `welcome:${r.meta.last_row_id}` }));
-  return redirect(next, 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id)) });
+  const cookie = { "set-cookie": A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id)) };
+  // Signed up from a free course page: enrol straight away and open Lesson 1. Paid courses never auto-enrol.
+  const m = /^\/courses\/([a-z0-9-]{1,120})\/?$/.exec(next);
+  if (m) {
+    const c = await env.DB.prepare("SELECT price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(m[1]).first();
+    if (c && !(c.price_ngn > 0)) {
+      const res = await enroll(env, { ...ctx, session: { user: { id: r.meta.last_row_id, email, name, role: "student" } } }, m[1]);
+      const to = res.headers.get("location");
+      if (to && to.startsWith("/")) return redirect(to, 303, cookie);
+    }
+  }
+  return redirect(next, 303, cookie);
 }
 
 export async function setupGet(env, ctx, url, reset) {

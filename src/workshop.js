@@ -1,5 +1,5 @@
 // Free workshop on the academy site: public page + form (/workshop), calendar invite, admin list and CSV.
-// One event at a time. To run the next workshop, change EVENT and deploy.
+// One event at a time. The date and time come from LAUNCH.workshop in catalog.js (one setting for /workshop and /events).
 // Registrations live in the academy D1 (table workshop_registrations). The table is created on first use,
 // so the page works even before migration 0008 is applied by hand.
 import { esc } from "../shared/html.js";
@@ -8,16 +8,16 @@ import { render } from "./ui.js";
 import { workbench, mark, sectionHead } from "./design/components.js";
 import { ARROW } from "./design/art.js";
 import { sendTemplate, siteUrl } from "./mail.js";
+import { WORKSHOP } from "./catalog.js";
 
 export const EVENT = {
   id: "ai-workshop-2027-01",
   title: "Get Real Work Done with AI: the STAND Method",
-  // 11:00 to 12:30 Lagos time (WAT, UTC+1)
-  start: "20270116T100000Z",
-  end: "20270116T113000Z",
-  when: "Saturday 16 January 2027, 11:00 to 12:30 WAT",
+  start: WORKSHOP.startUtc.replace(/[-:]/g, ""), // ics form, e.g. 20270130T100000Z
+  end: WORKSHOP.endUtc.replace(/[-:]/g, ""),
+  when: WORKSHOP.label,
   where: "Online (Zoom)",
-  closesAt: "2027-01-16T11:30:00Z",
+  closesAt: WORKSHOP.endUtc,
 };
 
 export const ROLES = ["Employee", "Manager or team lead", "Business owner", "Student or graduate", "Civil servant", "Other"];
@@ -86,14 +86,14 @@ ${err ? `<div class="flash err" role="alert">${esc(err)}</div>` : ""}
 function page(ctx, inner, status = 200) {
   return render({
     ...ctx, status, bodyClass: "pg-ws",
-    title: "Free AI workshop, Sat 16 Jan | Zionstand Academy",
-    desc: "Get real work done with AI: the STAND method. A free 90 minute live workshop on Zoom, Saturday 16 January 2027, 11:00 WAT.",
+    title: `Free AI workshop, ${WORKSHOP.wdm} | Zionstand Academy`,
+    desc: `Get real work done with AI: the STAND method. A free 90 minute live workshop on Zoom, ${WORKSHOP.dayYear}, ${WORKSHOP.start} WAT.`,
     body: inner,
   });
 }
 
 const two = (n) => String(n).padStart(2, "0");
-const daysTo = () => Math.max(0, Math.ceil((Date.parse("2027-01-16T00:00:00+01:00") - Date.now()) / 864e5));
+const daysTo = () => Math.max(0, Math.ceil((Date.parse(`${WORKSHOP.date}T00:00:00+01:00`) - Date.now()) / 864e5));
 
 export function workshopPage(env, ctx, url, vals = {}, err = "", status = 200) {
   const src = vals.src ?? srcOf(url);
@@ -102,7 +102,7 @@ export function workshopPage(env, ctx, url, vals = {}, err = "", status = 200) {
 <div class="stage-copy"><p class="micro coord"><span>Free live workshop</span><span>Zionstand Academy</span><span>Online &middot; Zoom</span></p>
 <h1 id="ws-h" class="t-hero t-hero--ws">Your AI answers are boring. Let's <em>fix&nbsp;that</em>.</h1>
 <p class="lead">Get real work done with AI: the STAND method. A free 90 minute live workshop for professionals, business owners and graduates. No coding, no paid tools.</p>
-<dl class="telemetry telemetry--d"><div><dt>Date</dt><dd>Sat 16 Jan 2027</dd></div><div><dt>Time</dt><dd>11:00&ndash;12:30 WAT</dd></div><div><dt>Hosts</dt><dd>David &amp; Tobi</dd></div>${closed ? "" : `<div><dt>Countdown</dt><dd>T&minus;${two(daysTo())} days</dd></div>`}</dl>
+<dl class="telemetry telemetry--d"><div><dt>Date</dt><dd>${esc(WORKSHOP.short)}</dd></div><div><dt>Time</dt><dd>${esc(WORKSHOP.start)}&ndash;${esc(WORKSHOP.end)} WAT</dd></div><div><dt>Host</dt><dd>David</dd></div>${closed ? "" : `<div><dt>Countdown</dt><dd>T&minus;${two(daysTo())} days</dd></div>`}</dl>
 <div class="ctas">${closed ? `<a class="btn mag" href="/courses/ai-literacy-in-7-days">Start the free course ${ARROW}</a>` : `<a class="btn mag" href="#register">Save my free seat ${ARROW}</a><a class="btn ghost" href="/workshop/calendar.ics">Add to calendar</a>`}</div></div>
 <div class="stage-bench">${workbench({ id: "wsb", title: "Same tool / better prompt", generic: "Write an email to my boss about the report.", genericOut: "Dear Sir, I hope this email finds you well. I am writing to inform you about the report&hellip;", stand: `${mark("S", "Report is 2 days late.")} ${mark("T", "Ask for Friday.")} ${mark("A", "My manager.")} ${mark("N", "Short, own it.")} ${mark("D", "4 lines.")}`, standOut: "Hi Kemi, the Q4 report will be late because the sales figures arrived on Tuesday. Can I send it by Friday at noon? I will share a summary tomorrow so you are not waiting blind." })}</div></div></section>`;
   const learn = `<section class="ch ch--paper" aria-labelledby="learn-h"><div class="wrap">${sectionHead({ index: "01", kicker: "In 90 minutes", title: "Stop getting <em>bland answers</em> from AI.", id: "learn-h", lead: "AI tools are free and already on your phone, but most people get generic answers and give up. We will show you the STAND method: five letters that turn a lazy request into a result you can actually use." })}<ol class="agenda">${LEARN.map(([h, p], i) => `<li data-reveal><span class="micro">${two(i + 1)}</span><b>${esc(h)}</b><span>${esc(p)}</span></li>`).join("")}</ol></div></section>`;
@@ -112,7 +112,7 @@ export function workshopPage(env, ctx, url, vals = {}, err = "", status = 200) {
     : `<section class="ch ch--stone" id="register" aria-labelledby="reg-h"><div class="wrap reg">
 <div class="reg-copy">${sectionHead({ index: "03", kicker: "Free registration", title: "Who it is <em>for</em>.", id: "reg-h" })}
 <ul class="rows rows--plain">${["Employees, managers and civil servants who write, report and plan every week", "Business owners who want to do more with a small team", "Students and graduates getting ready for work"].map((t, i) => `<li><span class="micro">${two(i + 1)}</span><b>${t}</b></li>`).join("")}</ul>
-<dl class="defs">${[["What to bring", "One real task from your week, and a free AI assistant on your phone or laptop: ChatGPT, Claude, Gemini or Meta AI."], ["Your hosts", "David leads Zionstand, a digital transformation and managed technology company. Co-hosted by Tobi."], ["After the workshop", "Enrol free in AI Literacy in 7 Days. Finish it by 24 January and get the AI Starter Guide free."]].map(([k, v]) => `<div><dt class="micro">${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>
+<dl class="defs">${[["What to bring", "One real task from your week, and a free AI assistant on your phone or laptop: ChatGPT, Claude, Gemini or Meta AI."], ["Your host", "David leads Zionstand, a digital transformation and managed technology company."], ["After the workshop", "Keep going with AI Literacy in 7 Days, free until 31 January: one short lesson a day."]].map(([k, v]) => `<div><dt class="micro">${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>
 <div class="reg-form">${formHtml(vals, err, src)}</div></div></section>`;
   return page(ctx, hero + learn + stand + reg, status);
 }
@@ -120,7 +120,7 @@ export function workshopPage(env, ctx, url, vals = {}, err = "", status = 200) {
 // The thank-you page never shows the Zoom link: anyone can submit any address, so the link goes only to the inbox.
 function thanksPage(env, ctx, name) {
   const join = joinUrl(env);
-  return page(ctx, `<section class="ch ch--void done"><div class="stage-grid" aria-hidden="true"></div><div class="wrap narrow"><p class="micro"><span class="tag tag--live">Confirmed</span> You are in</p><h1 class="t-display">See you on Saturday 16 January, <em>${esc(name)}</em>.</h1>
+  return page(ctx, `<section class="ch ch--void done"><div class="stage-grid" aria-hidden="true"></div><div class="wrap narrow"><p class="micro"><span class="tag tag--live">Confirmed</span> You are in</p><h1 class="t-display">See you on ${esc(WORKSHOP.day)}, <em>${esc(name)}</em>.</h1>
 <p class="lead">${esc(EVENT.when)}, online on Zoom. Add it to your calendar now so you get a reminder a day before and an hour before.</p>
 <div class="ctas"><a class="btn" href="/workshop/calendar.ics">Add to my calendar ${ARROW}</a></div>
 <p class="micro dim">${join ? "Your Zoom joining link is in the confirmation email we just sent. Keep that email." : "We will email your Zoom link before the day."} If it is not in your inbox in a few minutes, check spam or promotions.</p></div></section>
@@ -196,7 +196,7 @@ const fold = (line) => {
 export function workshopCalendar(env) {
   const join = joinUrl(env);
   // Public file (no sign-up needed), so it never carries the Zoom link: that is in the confirmation email.
-  const desc = `Free live workshop from Zionstand Academy, with David and Tobi.\n\n${join ? "Your Zoom joining link is in your confirmation email." : "We will send your joining link before the day."}\n\nBring one real task from your week, and have a free AI assistant (ChatGPT, Claude, Gemini or Meta AI) open on your phone or laptop.\n\nAfter the workshop: the free course AI Literacy in 7 Days at academy.zionstand.com`;
+  const desc = `Free live workshop from Zionstand Academy, with David.\n\n${join ? "Your Zoom joining link is in your confirmation email." : "We will send your joining link before the day."}\n\nBring one real task from your week, and have a free AI assistant (ChatGPT, Claude, Gemini or Meta AI) open on your phone or laptop.\n\nAfter the workshop: the free course AI Literacy in 7 Days at academy.zionstand.com`;
   const lines = [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Zionstand Academy//Workshop//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
     "BEGIN:VEVENT",

@@ -4,7 +4,7 @@
 import { esc } from "../../shared/html.js";
 import { ASSET_V } from "./asset-version.js";
 import { MARK, ARROW } from "./art.js";
-import { LAUNCH, workshopOn } from "../catalog.js";
+import { LAUNCH, WORKSHOP, workshopOn } from "../catalog.js";
 
 export const FONTS = "https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Manrope:wght@700;800&display=swap";
 const CSS_FILES = ["tokens", "base", "editorial", "motion"];
@@ -32,7 +32,7 @@ export function header({ session, path = "", csrfField = "" }) {
   const staff = session && (session.user.role === "admin" || session.user.role === "instructor");
   const { main } = links(session, staff);
   const cur = (href) => (href !== "/#teams" && (path === href.replace(/\/$/, "") || (href.length > 1 && path.startsWith(href.replace(/\/$/, "") + "/"))) ? ' aria-current="page"' : "");
-  const live = !session && workshopOn() ? `<a class="live" href="${esc(LAUNCH.workshop.url)}" title="Free live workshop, ${esc(LAUNCH.workshop.label)}"><i></i>Live &middot; 16 Jan</a>` : "";
+  const live = !session && workshopOn() ? `<a class="live" href="${esc(LAUNCH.workshop.url)}" title="Free live workshop, ${esc(LAUNCH.workshop.label)}"><i></i>Live &middot; ${esc(WORKSHOP.dm)}</a>` : "";
   const tail = session
     ? `<form method="post" action="/logout">${csrfField}<button type="submit">Log out</button></form>`
     : `<a href="/login"${cur("/login")}>Log in</a><a class="btn sm" href="/signup">Start free</a>`;

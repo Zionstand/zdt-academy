@@ -11,7 +11,7 @@
   /* Type */
   --f-display:"Manrope",system-ui,-apple-system,"Segoe UI",Arial,sans-serif;
   --f-sans:"DM Sans",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
-  --f-mono:"DM Sans",system-ui,sans-serif;--f-code:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --f-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;--f-code:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   --text-hero:clamp(3.4rem,1.4rem + 6.6vw,7.75rem);
   --text-display:clamp(2.6rem,1.4rem + 4vw,5.1rem);
   --text-h2:clamp(2.3rem,1.2rem + 3.6vw,4.6rem);
