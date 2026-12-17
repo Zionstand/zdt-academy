@@ -31,4 +31,33 @@
       history.replaceState(null, "", v === "all" ? "/courses" : "/courses?price=" + v);
     });
   }
+  // Lessons: a Copy button on every prompt (blockquote) and code block, so learners can paste it into their AI tool.
+  if (navigator.clipboard) d.querySelectorAll(".lesson-prose blockquote, .lesson-prose pre").forEach(function (b) {
+    var btn = d.createElement("button");
+    btn.type = "button"; btn.className = "copy-btn"; btn.textContent = "Copy";
+    btn.setAttribute("aria-label", b.tagName === "PRE" ? "Copy code" : "Copy prompt");
+    btn.addEventListener("click", function () {
+      var strip = function (x) { return x.replace(/\s*Cop(y|ied)\s*$/, ""); };
+      var t = (b.tagName === "PRE" ? (b.querySelector("code") || b).innerText : Array.prototype.filter.call(b.querySelectorAll("p,li"), function (n) { return !(n.tagName === "P" && n.closest("li")) && !(n.tagName === "LI" && n.parentNode.closest("li")); }).map(function (n) { return (n.tagName === "LI" ? "- " : "") + n.innerText.replace(/\s*Cop(y|ied)\s*$/, ""); }).join("\n\n") || strip(b.innerText));
+      t = strip(t).trim();
+      navigator.clipboard.writeText(t).then(function () { btn.textContent = "Copied"; btn.classList.add("is-done"); }, function () { btn.textContent = "Press Ctrl+C"; });
+      setTimeout(function () { btn.textContent = "Copy"; btn.classList.remove("is-done"); }, 2000);
+    });
+    b.classList.add("has-copy"); b.appendChild(btn);
+  });
+  // Certificate: gentle tilt and sheen toward the pointer, on screen only, never under reduced motion.
+  var cx = d.querySelector(".certx[data-tilt]");
+  if (cx && matchMedia("(hover: hover) and (pointer: fine)").matches && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    cx.addEventListener("pointermove", function (e) {
+      var r = cx.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+      cx.classList.add("is-live");
+      cx.style.setProperty("--ry", ((x - .5) * 6).toFixed(2) + "deg");
+      cx.style.setProperty("--rx", ((.5 - y) * 5).toFixed(2) + "deg");
+      cx.style.setProperty("--mx", (x * 100).toFixed(1) + "%");
+      cx.style.setProperty("--my", (y * 100).toFixed(1) + "%");
+      cx.style.setProperty("--sx", (100 - x * 100).toFixed(1) + "%");
+    });
+    cx.addEventListener("pointerleave", function () { cx.classList.remove("is-live"); ["--rx", "--ry"].forEach(function (k) { cx.style.removeProperty(k); }); });
+    addEventListener("beforeprint", function () { cx.classList.remove("is-live"); ["--rx", "--ry"].forEach(function (k) { cx.style.removeProperty(k); }); });
+  }
 })();

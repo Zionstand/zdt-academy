@@ -7,7 +7,8 @@ import { render, csrf, ngn } from "./ui.js";
 import { audit, notFound } from "./student.js";
 import { dateBlock } from "./design/components.js";
 import { ARROW } from "./design/art.js";
-import { workshopOn } from "./catalog.js";
+import { workshopOn, WORKSHOP } from "./catalog.js";
+import { EVENT as WS_EVENT } from "./workshop.js";
 import { sendTemplate, siteUrl, later } from "./mail.js";
 
 export const TYPES = {
@@ -79,6 +80,20 @@ const validYm = (s) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(s || "") ? s : "");
 const two = (n) => String(n).padStart(2, "0");
 const label = (t) => `<span class="micro evlabel"><i class="dot is-live"></i>${esc(typeInfo(t).label)}</span>`;
 
+// The free workshop has its own page (/workshop) and is not an events row; it is listed here from the same
+// LAUNCH.workshop setting, so changing that one date moves it on both pages.
+const workshopItem = () => ({ id: 0, slug: "", href: "/workshop", type: "workshop", status: "published", title: WS_EVENT.title,
+  starts_at: WORKSHOP.startUtc, ends_at: WORKSHOP.endUtc, location: "Online (Zoom)", price_ngn: 0, audience: "public",
+  summary: "Free 90 minute live workshop. Bring one real task from your week." });
+const withWorkshop = (rows, type, { past = false, ym = "", now = "" } = {}) => {
+  if (past || !workshopOn() || (type && type !== "workshop")) return rows;
+  const w = workshopItem();
+  if (now && w.ends_at < now) return rows; // list view: drop it once it has ended, like the query does for rows
+  if (ym && ![shiftMonth(ym, -1), ym, shiftMonth(ym, 1)].includes(w.starts_at.slice(0, 7))) return rows;
+  return [...rows, w].sort((a, b) => (a.starts_at < b.starts_at ? -1 : a.starts_at > b.starts_at ? 1 : 0));
+};
+const evHref = (e) => e.href || `/events/${esc(e.slug)}`;
+
 export async function eventsPage(env, ctx, url) {
   const type = TYPES[url.searchParams.get("type")] ? url.searchParams.get("type") : "";
   const view = url.searchParams.get("view") === "month" ? "month" : "list";
@@ -89,11 +104,12 @@ export async function eventsPage(env, ctx, url) {
   if (view === "month") {
     const ym = validYm(url.searchParams.get("m")) || datePart(nowIso()).slice(0, 7);
     const { results } = await env.DB.prepare(`SELECT * FROM events WHERE status = 'published' AND substr(starts_at,1,7) BETWEEN ? AND ?${type ? " AND type = ?" : ""} ORDER BY starts_at`).bind(shiftMonth(ym, -1), shiftMonth(ym, 1), ...(type ? [type] : [])).all();
-    main = `<div class="cal-head"><h2>${esc(monthName(ym))}</h2><div class="cal-nav"><a class="btn sec sm" href="${qs({ m: shiftMonth(ym, -1) })}" aria-label="Previous month">&larr;</a><a class="btn sec sm" href="${qs({ m: shiftMonth(ym, 1) })}" aria-label="Next month">&rarr;</a></div></div>${monthGrid(results, ym, (e) => `/events/${esc(e.slug)}`, true)}`;
+    main = `<div class="cal-head"><h2>${esc(monthName(ym))}</h2><div class="cal-nav"><a class="btn sec sm" href="${qs({ m: shiftMonth(ym, -1) })}" aria-label="Previous month">&larr;</a><a class="btn sec sm" href="${qs({ m: shiftMonth(ym, 1) })}" aria-label="Next month">&rarr;</a></div></div>${monthGrid(withWorkshop(results, type, { ym }), ym, evHref, true)}`;
   } else {
     const now = nowIso();
     const { results } = await env.DB.prepare(`SELECT * FROM events WHERE status IN ('published','cancelled') AND ends_at ${past ? "<" : ">="} ?${type ? " AND type = ?" : ""} ORDER BY starts_at ${past ? "DESC" : "ASC"} LIMIT 100`).bind(now, ...(type ? [type] : [])).all();
-    main = results.length ? `<ol class="timeline">${results.map((e) => eventRow(e)).join("")}</ol>` : `<div class="empty" data-reveal><p class="micro">${past ? "Archive" : "Calendar"}</p><h2>${past ? "No past events <em>yet</em>." : "No upcoming events <em>yet</em>."}</h2><p class="muted">New webinars, workshops and trainings are added often. Create a free account to hear about them first.</p><div class="ctas"><a class="btn" href="/signup">Sign up free ${ARROW}</a>${workshopOn() ? `<a class="lnk" href="/workshop">Free workshop, Sat 16 Jan ${ARROW}</a>` : ""}</div></div>`;
+    const rows = withWorkshop(results, type, { past, now });
+    main = rows.length ? `<ol class="timeline">${rows.map((e) => eventRow(e)).join("")}</ol>` : `<div class="empty" data-reveal><p class="micro">${past ? "Archive" : "Calendar"}</p><h2>${past ? "No past events <em>yet</em>." : "No upcoming events <em>yet</em>."}</h2><p class="muted">New webinars, workshops and trainings are added often. Create a free account to hear about them first.</p><div class="ctas"><a class="btn" href="/signup">Sign up free ${ARROW}</a>${workshopOn() ? `<a class="lnk" href="/workshop">Free workshop, ${esc(WORKSHOP.wdm)} ${ARROW}</a>` : ""}</div></div>`;
     main += `<p class="ev-more"><a class="lnk" href="${qs({ past: past ? "" : "1" })}">${past ? "See upcoming events" : "See past events"} ${ARROW}</a></p>`;
   }
   const body = `<section class="ch ch--void cat-hero"><div class="stage-grid" aria-hidden="true"></div><div class="wrap cat-hero-in"><div><p class="micro coord"><span>Events</span><span>All times WAT (UTC+1)</span></p><h1 class="t-display">Learn live <em>with Zionstand</em>.</h1><p class="lead">Webinars, workshops, trainings, conferences and mentorship sessions on AI, automation, digital infrastructure and business IT. Most are free.</p></div></div></section>${filters}<div class="ch ch--paper ev"><div class="wrap">${main}</div></div>`;
@@ -102,7 +118,7 @@ export async function eventsPage(env, ctx, url) {
 
 function eventRow(e) {
   const cancelled = e.status === "cancelled";
-  return `<li data-reveal><a class="tl${cancelled ? " is-off" : ""}" href="/events/${esc(e.slug)}">${dateBlock(e.starts_at)}<span class="tl-main">${label(e.type)}${cancelled ? ` <span class="tag">Cancelled</span>` : ""}<b>${esc(e.title)}</b><span class="mono small">${esc(timePart(e.starts_at))} WAT &middot; ${esc(e.location)} &middot; ${esc(priceText(e))}${e.audience === "learners" ? " &middot; for academy learners" : ""}</span>${e.summary ? `<span class="small muted">${esc(e.summary)}</span>` : ""}</span><span class="tl-go">${ARROW}</span></a></li>`;
+  return `<li data-reveal><a class="tl${cancelled ? " is-off" : ""}" href="${evHref(e)}">${dateBlock(e.starts_at)}<span class="tl-main">${label(e.type)}${cancelled ? ` <span class="tag">Cancelled</span>` : ""}<b>${esc(e.title)}</b><span class="mono small">${esc(timePart(e.starts_at))} WAT &middot; ${esc(e.location)} &middot; ${esc(priceText(e))}${e.audience === "learners" ? " &middot; for academy learners" : ""}</span>${e.summary ? `<span class="small muted">${esc(e.summary)}</span>` : ""}</span><span class="tl-go">${ARROW}</span></a></li>`;
 }
 
 async function findSignup(env, session, eventId) {
