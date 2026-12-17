@@ -86,10 +86,19 @@ export async function checkout(request, env, ctx, slug) {
 }
 
 // ---------- fulfilment (shared by callback and webhook) ----------
-// Returns one of: paid | already | pending | failed | mismatch | unknown
+// Returns one of: paid | already | refunded | pending | failed | mismatch | unknown
+async function isOrderRefunded(env, reference, amountKobo, note = "") {
+  if (note === "refunded") return true;
+  await ensureRefundsTable(env);
+  const sum = (await env.DB.prepare("SELECT COALESCE(SUM(amount_kobo), 0) AS total FROM order_refunds WHERE order_reference = ?").bind(reference).first())?.total || 0;
+  return amountKobo > 0 && sum >= amountKobo;
+}
+
 export async function fulfil(env, reference, tx) {
   const o = await env.DB.prepare("SELECT * FROM orders WHERE reference = ?").bind(reference).first();
   if (!o) return { result: "unknown" };
+  await ensureRefundsTable(env);
+  if (await isOrderRefunded(env, reference, o.amount_kobo, o.note)) return { result: "refunded", order: o };
   if (o.status === "paid") return { result: "already", order: o };
   if (!tx || tx.status !== "success") {
     // Paystack reports an unfinished payment or a slow bank transfer as "abandoned" or "pending". Neither is final:
@@ -106,13 +115,17 @@ export async function fulfil(env, reference, tx) {
     await audit(env, o.user_id, "payment_mismatch", `${reference} expected ${o.amount_kobo} ${o.currency}, got ${tx.amount} ${tx.currency}`);
     return { result: "mismatch", order: o };
   }
-  // Atomic: grant access and mark paid together, only if the order is not already paid.
+  // Atomic: grant access and mark paid together, only if not already paid and not fully refunded.
+  const notRefunded = "COALESCE(note, '') != 'refunded' AND (SELECT COALESCE(SUM(r.amount_kobo), 0) FROM order_refunds r WHERE r.order_reference = orders.reference) < orders.amount_kobo";
   const res = await env.DB.batch([
-    env.DB.prepare("INSERT INTO enrollments (user_id, course_id, source) SELECT user_id, course_id, 'paid' FROM orders WHERE reference = ? AND status != 'paid' ON CONFLICT(user_id, course_id) DO UPDATE SET source = 'paid'").bind(reference),
-    env.DB.prepare("UPDATE orders SET status='paid', paid_at=datetime('now'), provider_id=?, note='' WHERE reference = ? AND status != 'paid'").bind(String(tx.id || ""), reference),
+    env.DB.prepare(`INSERT INTO enrollments (user_id, course_id, source) SELECT user_id, course_id, 'paid' FROM orders WHERE reference = ? AND status != 'paid' AND ${notRefunded} ON CONFLICT(user_id, course_id) DO UPDATE SET source = 'paid'`).bind(reference),
+    env.DB.prepare(`UPDATE orders SET status='paid', paid_at=datetime('now'), provider_id=?, note=CASE WHEN note LIKE 'partial_refund:%' THEN note ELSE '' END WHERE reference = ? AND status != 'paid' AND ${notRefunded}`).bind(String(tx.id || ""), reference),
   ]);
-  // The callback and the webhook can arrive together. Only the one whose UPDATE changed the row logs and emails.
-  if (!res[1]?.meta?.changes) return { result: "already", order: { ...o, status: "paid" } };
+  // The callback and the webhook can arrive together, or a full refund may have raced ahead.
+  if (!res[1]?.meta?.changes) {
+    if (await isOrderRefunded(env, reference, o.amount_kobo)) return { result: "refunded", order: o };
+    return { result: "already", order: { ...o, status: "paid" } };
+  }
   await audit(env, o.user_id, "payment_received", `${reference} ${o.amount_kobo / 100} NGN ${o.course_title}`);
   const u = await env.DB.prepare("SELECT u.id, u.email, u.name, c.slug FROM users u JOIN courses c ON c.id = ? WHERE u.id = ?").bind(o.course_id, o.user_id).first();
   if (u) await sendTemplate(env, "payment", u, { course: o.course_title, amount: ngn(Math.round(o.amount_kobo / 100)), reference, link: `${siteUrl(env)}/courses/${u.slug}` }, { dedupe: `payment:${reference}` });
@@ -127,12 +140,14 @@ export async function callback(env, ctx, url, request = null) {
   const page = (title, msg, link, linkText, extra = "") =>
     render({ ...ctx, session: ctx.session, title: `${title} | Zionstand Academy`, robots: "noindex", body: `<section class="section"><div class="wrap" style="max-width:560px;text-align:center"><h1 style="font-size:2rem">${esc(title)}</h1><p class="muted" style="margin:12px 0 22px">${msg}</p><a class="btn" href="${esc(link)}">${esc(linkText)}</a>${extra}</div></section>`, status: 200 });
   if (!/^zs_[\w-]{10,60}$/.test(ref) || !payEnabled(env)) return page("Payment", "We could not find that payment.", "/", "Browse courses");
-  const o = await env.DB.prepare("SELECT o.status, o.course_title, c.slug FROM orders o LEFT JOIN courses c ON c.id = o.course_id WHERE o.reference = ?").bind(ref).first();
+  const o = await env.DB.prepare("SELECT o.status, o.note, o.amount_kobo, o.course_title, c.slug FROM orders o LEFT JOIN courses c ON c.id = o.course_id WHERE o.reference = ?").bind(ref).first();
   if (!o) return page("Payment", "We could not find that payment.", "/", "Browse courses");
   const course = o.slug ? `/courses/${o.slug}` : "/dashboard";
   const refresh = `<meta http-equiv="refresh" content="3;url=${esc(course)}">`;
   let outcome;
-  if (o.status === "paid") {
+  if (await isOrderRefunded(env, ref, o.amount_kobo, o.note)) {
+    outcome = { result: "refunded" };
+  } else if (o.status === "paid") {
     outcome = { result: "already" };
   } else {
     const rlKey = request ? `cb:${A.clientIp(request)}` : "";
@@ -141,6 +156,7 @@ export async function callback(env, ctx, url, request = null) {
     try { outcome = await fulfil(env, ref, await paystack(env, "GET", `/transaction/verify/${encodeURIComponent(ref)}`)); }
     catch (e) { console.error("verify failed", e?.message); outcome = { result: "pending" }; }
   }
+  if (outcome.result === "refunded") return page("Payment refunded", `Payment <b>${esc(ref)}</b> has been refunded and no longer grants access to ${esc(o.course_title)}.`, course, "Back to the course");
   if (outcome.result === "paid" || outcome.result === "already") {
     return addRefresh(refresh)(page("Payment received", `You now have access to <b>${esc(o.course_title)}</b>. Taking you to the course.`, course, "Start learning"));
   }
@@ -186,16 +202,27 @@ export async function webhook(request, env) {
           await ensureRefundsTable(env);
           const rid = String(evt.data?.id ?? evt.data?.refund_reference ?? "").trim();
           const refundKey = rid ? `ps:${rid}` : `hash:${await A.sha256(raw)}`;
-          await env.DB.prepare("INSERT OR IGNORE INTO order_refunds (refund_id, order_reference, amount_kobo) VALUES (?, ?, ?)").bind(refundKey, ref, amount).run();
-          const totalRefunded = (await env.DB.prepare("SELECT COALESCE(SUM(amount_kobo), 0) AS total FROM order_refunds WHERE order_reference = ?").bind(ref).first())?.total || 0;
+          // Atomic transaction: record refund, reconcile note from live ledger, and revoke paid enrollment only if fully refunded and no other active paid order covers this course.
+          const res = await env.DB.batch([
+            env.DB.prepare("INSERT OR IGNORE INTO order_refunds (refund_id, order_reference, amount_kobo) VALUES (?, ?, ?)").bind(refundKey, ref, amount),
+            env.DB.prepare(`UPDATE orders SET note = CASE
+              WHEN (SELECT COALESCE(SUM(r.amount_kobo), 0) FROM order_refunds r WHERE r.order_reference = orders.reference) >= orders.amount_kobo THEN 'refunded'
+              ELSE 'partial_refund:' || (SELECT COALESCE(SUM(r.amount_kobo), 0) FROM order_refunds r WHERE r.order_reference = orders.reference) || '/' || orders.amount_kobo
+            END WHERE reference = ?`).bind(ref),
+            env.DB.prepare(`DELETE FROM enrollments WHERE user_id = ?1 AND course_id = ?2 AND source = 'paid'
+              AND (SELECT COALESCE(SUM(r.amount_kobo), 0) FROM order_refunds r WHERE r.order_reference = ?3) >= ?4
+              AND NOT EXISTS (
+                SELECT 1 FROM orders o2
+                WHERE o2.user_id = ?1 AND o2.course_id = ?2 AND o2.status = 'paid' AND o2.reference != ?3
+                  AND COALESCE(o2.note, '') != 'refunded'
+                  AND (SELECT COALESCE(SUM(r2.amount_kobo), 0) FROM order_refunds r2 WHERE r2.order_reference = o2.reference) < o2.amount_kobo
+              )`).bind(o.user_id, o.course_id, ref, o.amount_kobo),
+            env.DB.prepare("SELECT COALESCE(SUM(amount_kobo), 0) AS total FROM order_refunds WHERE order_reference = ?").bind(ref),
+          ]);
+          const totalRefunded = res[3]?.results?.[0]?.total || 0;
           if (totalRefunded >= o.amount_kobo) {
-            await env.DB.batch([
-              env.DB.prepare("UPDATE orders SET note='refunded' WHERE reference = ?").bind(ref),
-              env.DB.prepare("DELETE FROM enrollments WHERE user_id = ? AND course_id = ? AND source = 'paid'").bind(o.user_id, o.course_id),
-            ]);
             await audit(env, o.user_id, "payment_refunded", `${ref} ${totalRefunded}/${o.amount_kobo} ${o.course_title}`);
           } else {
-            await env.DB.prepare("UPDATE orders SET note=? WHERE reference = ?").bind(`partial_refund:${totalRefunded}/${o.amount_kobo}`, ref).run();
             await audit(env, o.user_id, "payment_partial_refund", `${ref} ${totalRefunded}/${o.amount_kobo} ${o.course_title}`);
           }
         }

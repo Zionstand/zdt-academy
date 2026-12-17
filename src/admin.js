@@ -42,7 +42,9 @@ async function courseEditor(env, ctx, id, url = null) {
   if (id) {
     const { results: mods } = await env.DB.prepare("SELECT m.*, (SELECT COUNT(*) FROM quiz_questions q WHERE q.module_id = m.id) AS qn FROM modules m WHERE m.course_id = ? ORDER BY m.position, m.id").bind(id).all();
     const { results: les } = await env.DB.prepare("SELECT id, module_id, title, position, free_preview, video_url FROM lessons WHERE course_id = ? ORDER BY position, id").bind(id).all();
-    const pa = pageArgs(url), enrWhere = `e.course_id = ?1${pa.q ? " AND (u.email LIKE ?2 ESCAPE '\\' OR u.name LIKE ?2 ESCAPE '\\')" : ""}`, enrBind = pa.q ? [id, pa.like] : [id];
+    const pa = admin ? pageArgs(url) : { q: "", like: "", per: 50, offset: 0, page: 1 };
+    const enrWhere = `e.course_id = ?1${admin && pa.q ? " AND (u.email LIKE ?2 ESCAPE '\\' OR u.name LIKE ?2 ESCAPE '\\')" : ""}`;
+    const enrBind = admin && pa.q ? [id, pa.like] : [id];
     const enrTotal = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM enrollments e JOIN users u ON u.id = e.user_id WHERE ${enrWhere}`).bind(...enrBind).first()).n;
     const enr = admin ? (await env.DB.prepare(`SELECT u.id, u.email, u.name, e.source FROM enrollments e JOIN users u ON u.id = e.user_id WHERE ${enrWhere} ORDER BY e.created_at DESC LIMIT ${pa.per} OFFSET ${pa.offset}`).bind(...enrBind).all()).results : [];
     const enrNav = { box: searchBox(`/admin/courses/${id}`, pa.q, "Search learners on this course"), pages: pager(`/admin/courses/${id}`, pa, enrTotal) };

@@ -309,6 +309,10 @@ test("10. dec-16 security audit fixes: RBAC, PDF isolation, flash strip, MD img,
     const html = await (await get(p, inst)).text();
     assert.ok(!html.includes("ada@x.io") && !html.includes("cy@x.io"), `instructor should not see emails on ${p}`);
   }
+  // Instructor ?q= search must not leak email-filtered counts
+  const instQ1 = await (await get("/admin/courses/1?q=ada@x.io", inst)).text();
+  const instQ2 = await (await get("/admin/courses/1?q=no-such-email-xyz", inst)).text();
+  assert.equal(instQ1.match(/\d+ learners? enrolled/)?.[0], instQ2.match(/\d+ learners? enrolled/)?.[0], "instructor enrollment count ignores ?q= filter");
 
   // H3: PDF download served as attachment with X-Frame-Options: DENY and CSP without sandbox
   const fd = new FormData(); fd.set("_csrf", ta); fd.set("kind", "download"); fd.set("course_id", "1"); fd.set("visibility", "public");
@@ -349,6 +353,9 @@ test("10. dec-16 security audit fixes: RBAC, PDF isolation, flash strip, MD img,
   const bigStream = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode("a=" + "x".repeat(70000))); c.close(); } });
   const bigChunked = await fetch(B + "/login", { method: "POST", body: bigStream, duplex: "half", headers: { "content-type": "application/x-www-form-urlencoded", origin: B } });
   assert.equal(bigChunked.status, 413, "chunked body without Content-Length must also be capped");
+  // Anonymous chunked upload to /admin/files/upload is rejected with 403 before buffering 55 MiB
+  const anonUpload = await fetch(B + "/admin/files/upload", { method: "POST", body: new ReadableStream({ start(c) { c.enqueue(new Uint8Array(70000)); c.close(); } }), duplex: "half", headers: { origin: B } });
+  assert.equal(anonUpload.status, 403, "anonymous admin upload rejected before body buffering");
 
   // M5: IPv6 /64 normalization shares login rate limit (15/15min per IP) + /events honeypot drops bots silently
   let lastV6;
@@ -391,6 +398,24 @@ test("10. dec-16 security audit fixes: RBAC, PDF isolation, flash strip, MD img,
   assert.equal((await sendRefund({ id: "ref_2", transaction_reference: paidRef.reference, amount: part2 })).status, 200);
   assert.equal(sql(`SELECT note FROM orders WHERE reference = '${paidRef.reference}'`)[0].note, "refunded");
   assert.equal(sql(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ${paidRef.user_id} AND course_id = ${paidRef.course_id} AND source = 'paid'`)[0].n, 0);
+  // Callback reports refunded state instead of active paid access
+  const cbRef = await (await get(`/payment/callback?reference=${paidRef.reference}`)).text();
+  assert.match(cbRef, /Payment refunded/);
+  // Full refund on a pending order is terminal: delayed charge.success cannot grant access
+  const pendRef = "zs_refund_before_charge_01";
+  sql(`INSERT INTO orders (reference, user_id, email, course_id, course_title, amount_kobo, currency, status) VALUES ('${pendRef}', ${paidRef.user_id}, 'ada@x.io', 3, 'Paid', 500000, 'NGN', 'pending')`);
+  assert.equal((await sendRefund({ id: "ref_pend_1", transaction_reference: pendRef, amount: 500000 })).status, 200);
+  const chargeBody = JSON.stringify({ event: "charge.success", data: { id: 99901, reference: pendRef, status: "success", amount: 500000, currency: "NGN" } });
+  const chargeSig = createHmac("sha512", PAYSTACK).update(chargeBody).digest("hex");
+  assert.equal((await fetch(B + "/webhooks/paystack", { method: "POST", body: chargeBody, headers: { "content-type": "application/json", "x-paystack-signature": chargeSig } })).status, 200);
+  assert.equal(sql(`SELECT status, note FROM orders WHERE reference = '${pendRef}'`)[0].status, "pending", "delayed charge must not flip refunded pending order to paid");
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ${paidRef.user_id} AND course_id = 3 AND source = 'paid'`)[0].n, 0, "delayed charge on refunded order must not grant access");
+  // Preserving access when another active paid order covers the same course
+  const dup1 = "zs_dup_paid_0000000001", dup2 = "zs_dup_paid_0000000002";
+  sql(`INSERT INTO orders (reference, user_id, email, course_id, course_title, amount_kobo, currency, status) VALUES ('${dup1}', ${paidRef.user_id}, 'ada@x.io', 3, 'Paid', 500000, 'NGN', 'paid'), ('${dup2}', ${paidRef.user_id}, 'ada@x.io', 3, 'Paid', 500000, 'NGN', 'paid')`);
+  sql(`INSERT OR REPLACE INTO enrollments (user_id, course_id, source) VALUES (${paidRef.user_id}, 3, 'paid')`);
+  assert.equal((await sendRefund({ id: "ref_dup_1", transaction_reference: dup1, amount: 500000 })).status, 200);
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ${paidRef.user_id} AND course_id = 3 AND source = 'paid'`)[0].n, 1, "access preserved while second paid order remains active");
 
   // L3: CSV endpoints include nosniff and noindex
   for (const p of ["/admin/courses/1/progress.csv", "/admin/events/1/registrations.csv"]) {

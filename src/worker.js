@@ -144,6 +144,8 @@ const app = {
       }
 
       if (method === "POST") {
+        // Reject unauthenticated/cross-origin/student POSTs to /admin/* before reading or buffering any upload body.
+        if (path.startsWith("/admin/") && (!session || !A.originOk(request) || session.user.role === "student")) return forbidden();
         const capped = await capRequestBody(request, maxBodyBytes(path));
         if (!capped) return text("Request too large", 413);
         request = capped;
