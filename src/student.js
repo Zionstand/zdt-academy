@@ -173,20 +173,39 @@ export async function dashboard(env, ctx) {
 // ---------- auth ----------
 const box = (inner) => `<div class="authbox"><div class="card">${inner}</div></div>`;
 
-export function loginPage(ctx, { next = "", msg = "", email = "", status = 200 } = {}) {
-  return render({ ...ctx, status, title: "Log in | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Log in</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/login"><input type="hidden" name="next" value="${esc(next)}"><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(email)}" autocomplete="username" required autofocus><label for="p">Password</label><input id="p" type="password" name="password" autocomplete="current-password" required><p style="margin-top:20px"><button class="btn" type="submit">Log in</button></p></form><p class="small muted" style="margin-top:16px">New here? <a href="/signup${next ? "?next=" + encodeURIComponent(next) : ""}">Create a free account</a>. <a href="/forgot">Forgot your password?</a></p>`) });
+export function loginPage(ctx, { next = "", msg = "", email = "", status = 200, headers = {} } = {}) {
+  return render({ ...ctx, status, headers, title: "Log in | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Log in</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/login"><input type="hidden" name="next" value="${esc(next)}"><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(email)}" autocomplete="username" required autofocus><label for="p">Password</label><input id="p" type="password" name="password" autocomplete="current-password" required><p style="margin-top:20px"><button class="btn" type="submit">Log in</button></p></form><p class="small muted" style="margin-top:16px">New here? <a href="/signup${next ? "?next=" + encodeURIComponent(next) : ""}">Create a free account</a>. <a href="/forgot">Forgot your password?</a></p>`) });
 }
 
 export async function loginPost(request, env, ctx) {
   if (!A.originOk(request)) return new Response("Forbidden", { status: 403 });
   const f = await request.formData();
   const email = String(f.get("email") || "").trim().toLowerCase().slice(0, 200), pw = String(f.get("password") || "").slice(0, 300), next = safeNext(f.get("next"));
-  const kIp = "ip:" + A.clientIp(request), kEm = "em:" + email;
-  if ((await A.rateLimited(env.DB, kIp, 15)) || (await A.rateLimited(env.DB, kEm, 6))) return loginPage(ctx, { next, email, msg: "Too many attempts. Wait 15 minutes and try again.", status: 429 });
-  const u = A.emailOk(email) ? await env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first() : null;
+  const kIp = "ip:" + A.clientIp(request);
+  const validEmail = A.emailOk(email);
+  // Enforce IP rate limit (password spraying) and stateful account lockout (distributed brute-force) together.
+  const [ipLimited, lock] = await Promise.all([
+    A.rateLimited(env.DB, kIp, 15),
+    validEmail ? A.getAccountLockout(env.DB, email) : Promise.resolve({ locked: false, retryAfter: 0 }),
+  ]);
+  if (ipLimited || lock.locked) {
+    const retryAfter = Math.max(ipLimited ? 900 : 0, lock.retryAfter || 0, 1);
+    return loginPage(ctx, { next, email, msg: "Too many failed sign-in attempts. Please wait and try again, or reset your password.", status: 429, headers: { "retry-after": String(retryAfter) } });
+  }
+  const u = validEmail ? await env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first() : null;
   const ok = u ? await A.verifyPassword(pw, u) : (await A.dummyVerify(pw), false);
-  if (!ok) { await A.recordFailure(env.DB, kIp); await A.recordFailure(env.DB, kEm); return loginPage(ctx, { next, email, msg: "Email or password is not right. Check both and try again.", status: 401 }); }
-  await A.clearFailures(env.DB, kEm);
+  if (!ok) {
+    await A.recordFailure(env.DB, kIp);
+    const nextLock = validEmail ? await A.recordAccountFailure(env.DB, email) : { locked: false, justLocked: false, retryAfter: 0, lockoutCount: 0, durationSec: 0 };
+    if (nextLock.justLocked && u) {
+      await audit(env, u.id, "account_locked", `${email} (${nextLock.lockoutCount}x, ${Math.round(nextLock.durationSec / 60)}m)`);
+    }
+    if (nextLock.locked) {
+      return loginPage(ctx, { next, email, msg: "Too many failed sign-in attempts. Please wait and try again, or reset your password.", status: 429, headers: { "retry-after": String(Math.max(1, nextLock.retryAfter)) } });
+    }
+    return loginPage(ctx, { next, email, msg: "Email or password is not right. Check both and try again.", status: 401 });
+  }
+  await A.clearAccountLockout(env.DB, email);
   return redirect(next, 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, u.id)) });
 }
 
@@ -253,8 +272,10 @@ export async function setupPost(request, env, ctx, reset) {
   let uid;
   if (reset) {
     uid = Number(row.role.slice(6));
+    const ru = await env.DB.prepare("SELECT email FROM users WHERE id = ?").bind(uid).first();
     await env.DB.prepare("UPDATE users SET pw_hash=?, pw_salt=?, iterations=? WHERE id=?").bind(h.hash, h.salt, h.iterations, uid).run();
     await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(uid).run();
+    if (ru?.email) await A.clearAccountLockout(env.DB, ru.email);
     await audit(env, uid, "password_reset");
   } else {
     const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role) VALUES (?, ?, ?, ?, ?, ?)").bind(email, name, h.hash, h.salt, h.iterations, row.role === "admin" ? "admin" : "instructor").run();
@@ -287,6 +308,7 @@ export async function accountPost(env, ctx, f, request) {
   await env.DB.prepare("UPDATE users SET pw_hash=?, pw_salt=?, iterations=? WHERE id=?").bind(h.hash, h.salt, h.iterations, u.id).run();
   // Rotate the current session as well as signing out every other session, and record the change in audit.
   await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(u.id).run();
+  await A.clearAccountLockout(env.DB, u.email);
   const fresh = await A.createSession(env.DB, u.id);
   await audit(env, u.id, "password_changed");
   return redirect("/account?ok=" + encodeURIComponent("Password changed. Other sessions were signed out."), 303, { "set-cookie": A.sessionCookie(fresh) });

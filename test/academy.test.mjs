@@ -382,3 +382,50 @@ test("10. dec-16 security audit fixes: RBAC, PDF isolation, flash strip, MD img,
     assert.equal(cr.headers.get("x-robots-tag"), "noindex");
   }
 });
+
+test("11. account lockout works with IP rate limit: distributed lock, progressive backoff, no enumeration, reset unlocks", async () => {
+  await signup("Lock User", "lockuser@x.io");
+  await signup("Other User", "other@x.io");
+
+  // 4 failures from 4 distinct IPs -> 401; 5th failure from 5th IP -> 429 lockout with Retry-After (~900s)
+  for (let i = 1; i <= 4; i++) {
+    const r = await post("/login", { email: "lockuser@x.io", password: "wrong" }, { headers: { "cf-connecting-ip": `10.50.0.${i}` } });
+    assert.equal(r.status, 401, `attempt ${i} should be 401`);
+  }
+  const locked = await post("/login", { email: "lockuser@x.io", password: "wrong" }, { headers: { "cf-connecting-ip": "10.50.0.5" } });
+  assert.equal(locked.status, 429, "5th failure triggers account lockout");
+  const ra1 = Number(locked.headers.get("retry-after"));
+  assert.ok(ra1 >= 850 && ra1 <= 900, `expected ~900s Retry-After, got ${ra1}`);
+  assert.ok(sql(`SELECT COUNT(*) AS n FROM audit WHERE user_id = ${id("lockuser@x.io")} AND action = 'account_locked'`)[0].n >= 1);
+
+  // Even the RIGHT password from a 6th IP is blocked while locked; a different account still logs in fine
+  const blockedRight = await post("/login", { email: "lockuser@x.io", password: PW }, { headers: { "cf-connecting-ip": "10.50.0.6" } });
+  assert.equal(blockedRight.status, 429, "valid password blocked during active lockout");
+  const otherOk = await post("/login", { email: "other@x.io", password: PW }, { headers: { "cf-connecting-ip": "10.50.0.7" } });
+  assert.equal(otherOk.status, 303, "unrelated account unaffected by another account's lockout");
+
+  // Non-existent email follows the exact same 5-attempt lockout curve (no enumeration oracle)
+  let ghostLast;
+  for (let i = 1; i <= 5; i++) ghostLast = await post("/login", { email: "ghost-lock@x.io", password: "wrong" }, { headers: { "cf-connecting-ip": `10.51.0.${i}` } });
+  assert.equal(ghostLast.status, 429, "non-existent email locks identically to prevent enumeration");
+
+  // Progressive backoff: expire 1st lockout, then 5 more failures -> 2nd lockout doubles to ~1800s (30 min)
+  sql("UPDATE account_lockouts SET locked_until = 1 WHERE email = 'lockuser@x.io'");
+  let secondLock;
+  for (let i = 1; i <= 5; i++) secondLock = await post("/login", { email: "lockuser@x.io", password: "wrong" }, { headers: { "cf-connecting-ip": `10.52.0.${i}` } });
+  assert.equal(secondLock.status, 429);
+  const ra2 = Number(secondLock.headers.get("retry-after"));
+  assert.ok(ra2 >= 1750 && ra2 <= 1800, `expected ~1800s progressive Retry-After, got ${ra2}`);
+  assert.equal(sql("SELECT lockout_count FROM account_lockouts WHERE email = 'lockuser@x.io'")[0].lockout_count, 2);
+
+  // Password reset clears the lockout immediately so the legitimate user can regain access
+  const uid = id("lockuser@x.io");
+  const rawTok = "unlock-tok-123456";
+  sql(`INSERT INTO setup_tokens (hash, role, expires_at) VALUES ('${h64(rawTok)}', 'reset:${uid}', 9999999999)`);
+  const resetPw = "Unl0cked-Pass-2026!";
+  const rr = await post("/reset", { token: rawTok, password: resetPw, password2: resetPw });
+  assert.equal(rr.status, 303, "password reset succeeds while locked");
+  assert.equal(sql("SELECT COUNT(*) AS n FROM account_lockouts WHERE email = 'lockuser@x.io'")[0].n, 0, "reset clears lockout state");
+  const afterReset = await post("/login", { email: "lockuser@x.io", password: resetPw }, { headers: { "cf-connecting-ip": "10.53.0.1" } });
+  assert.equal(afterReset.status, 303, "login succeeds immediately after password reset");
+});
