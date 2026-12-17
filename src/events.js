@@ -85,9 +85,10 @@ const label = (t) => `<span class="micro evlabel"><i class="dot is-live"></i>${e
 const workshopItem = () => ({ id: 0, slug: "", href: "/workshop", type: "workshop", status: "published", title: WS_EVENT.title,
   starts_at: WORKSHOP.startUtc, ends_at: WORKSHOP.endUtc, location: "Online (Zoom)", price_ngn: 0, audience: "public",
   summary: "Free 90 minute live workshop. Bring one real task from your week." });
-const withWorkshop = (rows, type, { past = false, ym = "" } = {}) => {
+const withWorkshop = (rows, type, { past = false, ym = "", now = "" } = {}) => {
   if (past || !workshopOn() || (type && type !== "workshop")) return rows;
   const w = workshopItem();
+  if (now && w.ends_at < now) return rows; // list view: drop it once it has ended, like the query does for rows
   if (ym && ![shiftMonth(ym, -1), ym, shiftMonth(ym, 1)].includes(w.starts_at.slice(0, 7))) return rows;
   return [...rows, w].sort((a, b) => (a.starts_at < b.starts_at ? -1 : a.starts_at > b.starts_at ? 1 : 0));
 };
@@ -107,7 +108,7 @@ export async function eventsPage(env, ctx, url) {
   } else {
     const now = nowIso();
     const { results } = await env.DB.prepare(`SELECT * FROM events WHERE status IN ('published','cancelled') AND ends_at ${past ? "<" : ">="} ?${type ? " AND type = ?" : ""} ORDER BY starts_at ${past ? "DESC" : "ASC"} LIMIT 100`).bind(now, ...(type ? [type] : [])).all();
-    const rows = withWorkshop(results, type, { past });
+    const rows = withWorkshop(results, type, { past, now });
     main = rows.length ? `<ol class="timeline">${rows.map((e) => eventRow(e)).join("")}</ol>` : `<div class="empty" data-reveal><p class="micro">${past ? "Archive" : "Calendar"}</p><h2>${past ? "No past events <em>yet</em>." : "No upcoming events <em>yet</em>."}</h2><p class="muted">New webinars, workshops and trainings are added often. Create a free account to hear about them first.</p><div class="ctas"><a class="btn" href="/signup">Sign up free ${ARROW}</a>${workshopOn() ? `<a class="lnk" href="/workshop">Free workshop, ${esc(WORKSHOP.wdm)} ${ARROW}</a>` : ""}</div></div>`;
     main += `<p class="ev-more"><a class="lnk" href="${qs({ past: past ? "" : "1" })}">${past ? "See upcoming events" : "See past events"} ${ARROW}</a></p>`;
   }

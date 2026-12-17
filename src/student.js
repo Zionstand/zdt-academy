@@ -208,11 +208,15 @@ export async function signupPost(request, env, ctx) {
   // Signed up from a free course page: enrol straight away and open Lesson 1. Paid courses never auto-enrol.
   const m = /^\/courses\/([a-z0-9-]{1,120})\/?$/.exec(next);
   if (m) {
-    const c = await env.DB.prepare("SELECT price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(m[1]).first();
-    if (c && !(c.price_ngn > 0)) {
-      const res = await enroll(env, { ...ctx, session: { user: { id: r.meta.last_row_id, email, name, role: "student" } } }, m[1]);
-      const to = res.headers.get("location");
-      if (to && to.startsWith("/")) return redirect(to, 303, cookie);
+    try {
+      const c = await env.DB.prepare("SELECT price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(m[1]).first();
+      if (c && !(c.price_ngn > 0)) {
+        const res = await enroll(env, { ...ctx, session: { user: { id: r.meta.last_row_id, email, name, role: "student" } } }, m[1]);
+        const to = res.headers.get("location");
+        if (to && to.startsWith("/")) return redirect(to, 303, cookie);
+      }
+    } catch (e) {
+      console.error("signup auto-enrol failed", m[1], e && e.message); // the account exists: still sign them in
     }
   }
   return redirect(next, 303, cookie);
