@@ -21,7 +21,12 @@ p{text-wrap:pretty}
 .eyebrow{color:var(--crimson)}
 
 /* ---------- header ---------- */
-.hdr{position:sticky;top:0;z-index:40;height:var(--hdr);color:var(--on-d);background:rgba(7,8,12,.78);-webkit-backdrop-filter:blur(16px) saturate(140%);backdrop-filter:blur(16px) saturate(140%);border-bottom:1px solid transparent;transition:border-color .4s var(--ease),background .4s var(--ease)}
+/* The blur lives on a pseudo-element: backdrop-filter on .hdr itself would make it the containing block
+   for the fixed mobile drawer, which then collapsed to the header height and slid under the page. */
+.hdr{position:sticky;top:0;z-index:60;height:var(--hdr);color:var(--on-d);isolation:isolate;border-bottom:1px solid transparent;transition:border-color .4s var(--ease)}
+.hdr::before{content:"";position:absolute;inset:0;z-index:-1;background:rgba(21,21,18,.82);-webkit-backdrop-filter:blur(16px) saturate(140%);backdrop-filter:blur(16px) saturate(140%)}
+.hdr:has(.drawer[open])::before{background:var(--void)}
+html:has(.drawer[open]){overflow:hidden}
 .hdr.is-scrolled,.no-js .hdr{border-bottom-color:var(--hair-d)}
 .hdr .wrap{height:100%;display:flex;align-items:center;gap:var(--s5)}
 .brand{display:flex;align-items:center;gap:10px;color:var(--on-d);text-decoration:none;flex:none}
@@ -39,11 +44,11 @@ p{text-wrap:pretty}
 .drawer summary::-webkit-details-marker{display:none}
 .drawer summary i{position:relative;width:18px;height:9px;border-top:1px solid currentColor;border-bottom:1px solid currentColor;transition:transform .3s var(--ease)}
 .drawer[open] summary i{transform:scaleY(.01)}
-.drawer-panel{position:fixed;inset:var(--hdr) 0 0 0;background:var(--void);border-top:1px solid var(--hair-d);padding:var(--s5) var(--gutter) var(--s7);overflow-y:auto;display:flex;flex-direction:column}
+.drawer-panel{position:fixed;inset:var(--hdr) 0 0 0;z-index:60;overscroll-behavior:contain;background:var(--void);border-top:1px solid var(--hair-d);padding:var(--s5) var(--gutter) var(--s7);overflow-y:auto;display:flex;flex-direction:column}
 .drawer-panel a,.drawer-panel button{display:flex;justify-content:space-between;align-items:baseline;width:100%;text-align:left;padding:18px 0;border:0;border-bottom:1px solid var(--hair-d);background:none;color:var(--on-d);font:700 1.9rem/1.1 var(--f-display);letter-spacing:-.05em;text-decoration:none;cursor:pointer}
 .drawer-panel a small,.drawer-panel button small{font:500 .66rem var(--f-mono);letter-spacing:.14em;color:var(--on-d-3)}
 .drawer-panel form{display:contents}
-.drawer-panel .btn{margin-top:var(--s6);justify-content:center;font:600 1rem var(--f-sans);border:0;padding:16px}
+.drawer-panel .btn{background:var(--bg);color:#fff;margin-top:var(--s6);justify-content:center;font:600 1rem var(--f-sans);border:0;padding:16px}
 @media(max-width:960px){.nav{display:none}.drawer{display:block}:root{--hdr:58px}}
 @media(prefers-reduced-motion:no-preference){.drawer[open] .drawer-panel{animation:drop .45s var(--ease)}}
 @keyframes drop{from{opacity:0;transform:translateY(-8px)}}
