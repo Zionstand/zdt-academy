@@ -183,14 +183,15 @@ export async function loginPost(request, env, ctx) {
 }
 
 export function signupPage(ctx, { next = "", msg = "", v = {}, status = 200 } = {}) {
-  return render({ ...ctx, status, title: "Create your account | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Create your free account</h1><p class="muted small" style="margin-top:6px">Free courses are open to everyone.</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/signup"><input type="hidden" name="next" value="${esc(next)}"><label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" autocomplete="name" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required><label for="p">Password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><p style="margin-top:20px"><button class="btn" type="submit">Create account</button></p></form><p class="small muted" style="margin-top:16px">Already registered? <a href="/login${next ? "?next=" + encodeURIComponent(next) : ""}">Log in</a></p>`) });
+  return render({ ...ctx, status, title: "Create your account | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Create your free account</h1><p class="muted small" style="margin-top:6px">Free courses are open to everyone.</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/signup"><input type="hidden" name="next" value="${esc(next)}"><label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" autocomplete="name" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required><label for="ph">WhatsApp number <small class="muted">(optional, for class reminders)</small></label><input id="ph" type="tel" name="phone" value="${esc(v.phone || "")}" inputmode="tel" autocomplete="tel" placeholder="+234 803 000 0000" maxlength="30"><label for="p">Password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label class="check"><input type="checkbox" name="consent" value="1"${v.consent ? " checked" : ""} required> <span>I agree to the <a href="/terms" target="_blank" rel="noopener">terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy notice</a>, and to get emails about my courses. I can turn off reminders at any time in my account.</span></label><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><p style="margin-top:20px"><button class="btn" type="submit">Create account</button></p></form><p class="small muted" style="margin-top:16px">Already registered? <a href="/login${next ? "?next=" + encodeURIComponent(next) : ""}">Log in</a></p>`) });
 }
 
 export async function signupPost(request, env, ctx) {
   if (!A.originOk(request)) return new Response("Forbidden", { status: 403 });
   const f = await request.formData();
   const next = safeNext(f.get("next")), name = String(f.get("name") || "").trim().slice(0, 100), email = String(f.get("email") || "").trim().toLowerCase(), pw = String(f.get("password") || "");
-  const v = { name, email };
+  const phone = String(f.get("phone") || "").trim().replace(/\s+/g, " ").slice(0, 30), consent = f.get("consent") === "1";
+  const v = { name, email, phone, consent };
   if (f.get("website")) return redirect("/");
   const k = "su:" + A.clientIp(request);
   if (await A.rateLimited(env.DB, k, 6, 3600)) return signupPage(ctx, { next, v, msg: "Too many sign-ups from this network. Try again in an hour.", status: 429 });
@@ -198,10 +199,12 @@ export async function signupPost(request, env, ctx) {
   if (!A.emailOk(email)) return signupPage(ctx, { next, v, msg: "Enter a valid email address.", status: 400 });
   const prob = A.passwordProblem(pw);
   if (prob) return signupPage(ctx, { next, v, msg: prob, status: 400 });
+  if (phone && !/^\+?[0-9 ()-]{7,30}$/.test(phone)) return signupPage(ctx, { next, v, msg: "Enter a WhatsApp number with digits only, like +234 803 000 0000, or leave it empty.", status: 400 });
+  if (!consent) return signupPage(ctx, { next, v, msg: "Please tick the box to agree to the terms and privacy notice.", status: 400 });
   await A.recordFailure(env.DB, k);
   if (await env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first()) return signupPage(ctx, { next, v, msg: "That email already has an account. Try logging in.", status: 409 });
   const h = await A.hashPassword(pw, iters(env));
-  const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role) VALUES (?, ?, ?, ?, ?, 'student')").bind(email, name, h.hash, h.salt, h.iterations).run();
+  const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role, phone, consent_at) VALUES (?, ?, ?, ?, ?, 'student', ?, datetime('now'))").bind(email, name, h.hash, h.salt, h.iterations, phone).run();
   await audit(env, r.meta.last_row_id, "signup", email);
   await later(ctx, sendTemplate(env, "welcome", { id: r.meta.last_row_id, email, name }, { link: `${siteUrl(env)}/` }, { dedupe: `welcome:${r.meta.last_row_id}` }));
   const cookie = { "set-cookie": A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id)) };

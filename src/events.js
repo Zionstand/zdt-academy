@@ -159,7 +159,8 @@ function signupForm(ctx, e, url, err = "", v = {}) {
 <label for="ev-name">Your name</label><input id="ev-name" type="text" name="name" value="${esc(v.name ?? u?.name ?? "")}" maxlength="100" autocomplete="name" required>
 <label for="ev-email">Email</label><input id="ev-email" type="email" name="email" value="${esc(v.email ?? u?.email ?? "")}" maxlength="200" autocomplete="email" required${u ? " readonly" : ""}>
 <label for="ev-phone">WhatsApp number (optional)</label><input id="ev-phone" type="text" name="phone" value="${esc(v.phone ?? "")}" maxlength="30" autocomplete="tel" placeholder="For a reminder on the day">
-<p class="ev-submit"><button class="btn block" type="submit">Register free</button></p><p class="small muted">We use your details only for this event and academy updates. See our <a href="/privacy">privacy notice</a>.</p></form>`;
+<label class="check"><input type="checkbox" name="consent" value="1"${v.consent ? " checked" : ""} required> <span>Email me the joining details and reminders for this event, plus academy updates. I can unsubscribe at any time. See the <a href="/privacy">privacy notice</a>.</span></label>
+<p class="ev-submit"><button class="btn block" type="submit">Register free</button></p></form>`;
 }
 
 export async function registerPost(request, env, ctx, slug) {
@@ -168,20 +169,21 @@ export async function registerPost(request, env, ctx, slug) {
   const url = new URL(request.url);
   const f = await request.formData();
   if (ctx.session && !A.csrfOk(ctx.session, f)) return new Response("Forbidden", { status: 403 });
-  const name = String(f.get("name") || "").trim().slice(0, 100), phone = String(f.get("phone") || "").replace(/[^\d+ ]/g, "").slice(0, 30), source = String(f.get("source") || "").replace(/[^\w-]/g, "").slice(0, 40);
+  const name = String(f.get("name") || "").trim().slice(0, 100), phone = String(f.get("phone") || "").replace(/[^\d+ ]/g, "").slice(0, 30), source = String(f.get("source") || "").replace(/[^\w-]/g, "").slice(0, 40), consent = f.get("consent") === "1";
   const email = ctx.session ? ctx.session.user.email : String(f.get("email") || "").trim().toLowerCase();
-  const again = (msg) => render({ ...ctx, status: 400, title: e.title, robots: "noindex", body: `<section class="ch ch--paper"><div class="wrap narrow"><div class="regform"><header class="regform-h"><p class="micro">Register</p><h2>${esc(e.title)}</h2><p class="mono small">${esc(whenText(e))}</p></header>${signupForm(ctx, e, url, msg, { name, email, phone, source })}</div></div></section>` });
+  const again = (msg) => render({ ...ctx, status: 400, title: e.title, robots: "noindex", body: `<section class="ch ch--paper"><div class="wrap narrow"><div class="regform"><header class="regform-h"><p class="micro">Register</p><h2>${esc(e.title)}</h2><p class="mono small">${esc(whenText(e))}</p></header>${signupForm(ctx, e, url, msg, { name, email, phone, source, consent })}</div></div></section>` });
   if (e.ends_at < nowIso()) return back(`/events/${slug}`, "", "This event has ended.");
   if (e.register_url || e.price_ngn > 0) return redirect(`/events/${slug}`);
   if (e.audience === "learners" && !ctx.session) return redirect(`/login?next=${encodeURIComponent("/events/" + slug)}`);
   if (!name) return again("Enter your name.");
   if (!A.emailOk(email)) return again("Enter a valid email address.");
+  if (!consent) return again("Please tick the box so we can send you the joining details and reminders.");
   const key = `event:${A.clientIp(request)}`;
   if (!ctx.session && (await A.rateLimited(env.DB, key, 30, 3600))) return again("Too many sign-ups from this connection. Please try again in an hour.");
   const existing = await env.DB.prepare("SELECT * FROM event_signups WHERE event_id = ? AND email = ?").bind(e.id, email).first();
   if (!existing) {
     if (e.capacity > 0 && (await countFor(env, e.id)) >= e.capacity) return back(`/events/${slug}`, "", "Sorry, this event just filled up.");
-    await env.DB.prepare("INSERT INTO event_signups (event_id, user_id, name, email, phone, source) VALUES (?,?,?,?,?,?) ON CONFLICT(event_id, email) DO NOTHING").bind(e.id, ctx.session?.user.id || null, name, email, phone, source).run();
+    await env.DB.prepare("INSERT INTO event_signups (event_id, user_id, name, email, phone, source, consent_at) VALUES (?,?,?,?,?,?,datetime('now')) ON CONFLICT(event_id, email) DO NOTHING").bind(e.id, ctx.session?.user.id || null, name, email, phone, source).run();
     if (!ctx.session) await A.recordFailure(env.DB, key);
     later(ctx, sendTemplate(env, "event_registered", { id: ctx.session?.user.id || null, name, email }, { event: e.title, when: whenText(e), where: e.location, link: e.join_url || `${siteUrl(env)}/events/${e.slug}` }, { dedupe: `event:${e.id}:${email}` }));
   }

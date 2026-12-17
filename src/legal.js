@@ -65,7 +65,7 @@ This notice explains how ${OWNER} uses personal data in Zionstand Academy. We pr
 
 ## What we collect
 
-- **Account details:** your name, email address and a scrambled (hashed) version of your password. We never store your password itself.
+- **Account details:** your name, email address, your WhatsApp number if you give it, when you agreed to our terms and privacy notice, and a scrambled (hashed) version of your password. We never store your password itself.
 - **Learning records:** courses you enrol in, lessons completed, quiz answers and scores, assignments you submit, badges and certificates.
 - **Payment records:** the course, amount, date, status and Paystack reference for each payment. Paystack handles your card or bank details; we do not receive them.
 - **Event and workshop sign-ups:** your name, email address and, if you give them, your WhatsApp number, role, the task you want help with, where you heard about us, and when you agreed to be contacted.
@@ -90,7 +90,7 @@ We use trusted service providers who process data for us under contract:
 - **Paystack** processes payments.
 - **YouTube** (Google) plays lesson videos. Videos load in privacy-enhanced mode, and YouTube's own privacy policy applies when you play one.
 - **Zoom** runs our live workshops and online events. When you join, Zoom's own privacy policy applies.
-- **WhatsApp** (Meta): if you give us your WhatsApp number at sign-up, we may use it to send event reminders.
+- **WhatsApp** (Meta): if you give us your WhatsApp number at sign-up, we may use it to send event and class reminders.
 - **Automation tools** (for example Make or Google Sheets): we may copy workshop sign-up details into these to organise reminders and follow-up.
 
 Some of these providers store data outside Nigeria. Where they do, we rely on the safeguards allowed under the NDPA, such as contractual protections. We do not sell your personal data.
