@@ -65,6 +65,31 @@ function maxBodyBytes(path) {
   return 64 * 1024;
 }
 
+// Enforce maxBodyBytes on both declared Content-Length (fast path) and actual streamed bytes (chunked/HTTP2 without Content-Length).
+async function capRequestBody(request, limit) {
+  const rawCl = request.headers.get("content-length");
+  if (rawCl !== null) {
+    const cl = Number(rawCl);
+    if (Number.isFinite(cl) && cl > limit) return null;
+    if (limit > 512 * 1024 && Number.isFinite(cl) && cl >= 0) return request;
+  }
+  if (!request.body) return request;
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) { await reader.cancel().catch(() => {}); return null; }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+  return new Request(request.url, { method: request.method, headers: request.headers, body: out });
+}
+
 const app = {
   async fetch(request, env, exec) {
     return withFlash(request, await app.handle(request, env, exec));
@@ -119,8 +144,9 @@ const app = {
       }
 
       if (method === "POST") {
-        const cl = Number(request.headers.get("content-length") || 0);
-        if (Number.isFinite(cl) && cl > maxBodyBytes(path)) return text("Request too large", 413);
+        const capped = await capRequestBody(request, maxBodyBytes(path));
+        if (!capped) return text("Request too large", 413);
+        request = capped;
         if (path === "/login") return S.loginPost(request, env, ctx);
         if (path === "/signup") return S.signupPost(request, env, ctx);
         if (path === "/setup") return S.setupPost(request, env, ctx, false);

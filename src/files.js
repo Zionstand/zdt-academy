@@ -26,12 +26,13 @@ export const fileUrl = (f) => `/files/${f.id}/${urlName(f.name)}`;
 export const humanSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : b >= 1024 ? Math.round(b / 1024) + " KB" : b + " B");
 const label = (f) => esc(f.title || f.name);
 const typeTag = (f) => (ext(f.name) || "file").toUpperCase();
-// Only same-site paths, with flash query params stripped so redirect parameters cannot inject official banners.
+// Only same-site paths (re-checked after URL normalization), with flash query params stripped.
 const safeBack = (v) => {
   const b = String(v || "");
-  if (!/^\/(?![\/\\])[^\s]*$/.test(b)) return "/admin/courses";
+  if (!/^\/(?![/\\])[^\s]*$/.test(b)) return "/admin/courses";
   try {
     const u = new URL(b, "https://x.invalid");
+    if (u.origin !== "https://x.invalid" || !/^\/(?![/\\])/.test(u.pathname)) return "/admin/courses";
     u.searchParams.delete("ok"); u.searchParams.delete("err");
     return u.pathname + u.search + u.hash;
   } catch { return "/admin/courses"; }

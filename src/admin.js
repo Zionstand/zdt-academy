@@ -87,7 +87,11 @@ async function courseSave(env, ctx, f) {
   const status = f.get("status") === "published" ? "published" : "draft";
   const summary = String(f.get("summary") || "").trim().slice(0, 300), desc = String(f.get("description_md") || "").slice(0, 100000);
   if (id) {
-    await env.DB.prepare("UPDATE courses SET slug=?, title=?, summary=?, description_md=?, cover=?, level=?, price_ngn=?, status=?, updated_at=datetime('now') WHERE id=?").bind(slug, title, summary, desc, cover, level, price, status, id).run();
+    if (admin) {
+      await env.DB.prepare("UPDATE courses SET slug=?, title=?, summary=?, description_md=?, cover=?, level=?, price_ngn=?, status=?, updated_at=datetime('now') WHERE id=?").bind(slug, title, summary, desc, cover, level, price, status, id).run();
+    } else {
+      await env.DB.prepare("UPDATE courses SET slug=?, title=?, summary=?, description_md=?, cover=?, level=?, status=?, updated_at=datetime('now') WHERE id=?").bind(slug, title, summary, desc, cover, level, status, id).run();
+    }
     await audit(env, ctx.session.user.id, "course_saved", `${title} (${status})`);
     return back(here, "Saved.");
   }

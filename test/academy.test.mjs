@@ -320,11 +320,16 @@ test("10. dec-16 security audit fixes: RBAC, PDF isolation, flash strip, MD img,
   assert.equal(pr.headers.get("x-frame-options"), "DENY");
   assert.equal(pr.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'none'");
 
-  // M1: flash banner spoofing via ?next=...%3Fok=FAKE is stripped
+  // M1: flash banner spoofing via ?next=...%3Fok=FAKE is stripped, and dot-segment open redirects (/.//host, /a/..//host) are blocked
   const lr = await post("/login", { email: "bob@x.io", password: PW, next: "/dashboard?ok=FAKE%20BANNER" });
   assert.equal(lr.status, 303);
   assert.equal(lr.headers.get("location"), "/dashboard");
   assert.ok(!(lr.headers.get("set-cookie") || "").includes("__Host-flash="), "login next must not forge flash cookie");
+  const or1 = await post("/login", { email: "bob@x.io", password: PW, next: "/.//evil.example" });
+  assert.equal(or1.status, 303);
+  assert.equal(or1.headers.get("location"), "/dashboard", "normalized /.//host must not open-redirect");
+  const or2 = await post("/admin/files/update", { _csrf: ta, id: "99999", back: "/a/..//evil.example" }, { cookie: admin });
+  assert.equal(or2.headers.get("location"), "/admin/courses", "normalized safeBack must not open-redirect");
 
   // M2: student Markdown external images are not rendered in /admin/reviews
   const tada = await csrfFor("/courses/assign", ada);
@@ -338,9 +343,12 @@ test("10. dec-16 security audit fixes: RBAC, PDF isolation, flash strip, MD img,
   assert.equal((await get("/reset?token=invalid123")).headers.get("referrer-policy"), "no-referrer");
   assert.equal((await get("/email/off?t=invalid123")).headers.get("referrer-policy"), "no-referrer");
 
-  // M4: request body size cap returns 413
+  // M4: request body size cap returns 413 for both declared Content-Length and chunked streams without Content-Length
   const big = await fetch(B + "/login", { method: "POST", body: "a=" + "x".repeat(70000), headers: { "content-type": "application/x-www-form-urlencoded", origin: B } });
   assert.equal(big.status, 413);
+  const bigStream = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode("a=" + "x".repeat(70000))); c.close(); } });
+  const bigChunked = await fetch(B + "/login", { method: "POST", body: bigStream, duplex: "half", headers: { "content-type": "application/x-www-form-urlencoded", origin: B } });
+  assert.equal(bigChunked.status, 413, "chunked body without Content-Length must also be capped");
 
   // M5: IPv6 /64 normalization shares login rate limit (15/15min per IP) + /events honeypot drops bots silently
   let lastV6;
@@ -365,12 +373,22 @@ test("10. dec-16 security audit fixes: RBAC, PDF isolation, flash strip, MD img,
   assert.equal((await get("/dashboard", newBob)).status, 200, "rotated session stays valid");
   assert.ok(sql(`SELECT COUNT(*) AS n FROM audit WHERE user_id = ${id("bob@x.io")} AND action = 'password_changed'`)[0].n >= 1);
 
-  const paidRef = sql("SELECT reference, user_id, course_id FROM orders WHERE status = 'paid' LIMIT 1")[0];
-  assert.ok(paidRef, "paid order exists from test 5");
-  const refundBody = JSON.stringify({ event: "refund.processed", data: { transaction_reference: paidRef.reference } });
-  const sig = createHmac("sha512", PAYSTACK).update(refundBody).digest("hex");
-  const wh = await fetch(B + "/webhooks/paystack", { method: "POST", body: refundBody, headers: { "content-type": "application/json", "x-paystack-signature": sig } });
-  assert.equal(wh.status, 200);
+  const paidRef = sql("SELECT reference, user_id, course_id, amount_kobo FROM orders WHERE status = 'paid' LIMIT 1")[0];
+  assert.ok(paidRef, "paid order exists from test 4b");
+  const sendRefund = async (payload) => {
+    const body = JSON.stringify({ event: "refund.processed", data: payload });
+    const sig = createHmac("sha512", PAYSTACK).update(body).digest("hex");
+    return fetch(B + "/webhooks/paystack", { method: "POST", body, headers: { "content-type": "application/json", "x-paystack-signature": sig } });
+  };
+  const part1 = Math.floor(paidRef.amount_kobo / 2);
+  const part2 = paidRef.amount_kobo - part1;
+  // Partial refund keeps paid enrollment intact; duplicate delivery is idempotent
+  assert.equal((await sendRefund({ id: "ref_1", transaction_reference: paidRef.reference, amount: part1 })).status, 200);
+  assert.equal((await sendRefund({ id: "ref_1", transaction_reference: paidRef.reference, amount: part1 })).status, 200);
+  assert.equal(sql(`SELECT note FROM orders WHERE reference = '${paidRef.reference}'`)[0].note, `partial_refund:${part1}/${paidRef.amount_kobo}`);
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ${paidRef.user_id} AND course_id = ${paidRef.course_id} AND source = 'paid'`)[0].n, 1, "partial refund must not revoke access");
+  // Second partial refund bringing cumulative total >= amount_kobo revokes paid enrollment
+  assert.equal((await sendRefund({ id: "ref_2", transaction_reference: paidRef.reference, amount: part2 })).status, 200);
   assert.equal(sql(`SELECT note FROM orders WHERE reference = '${paidRef.reference}'`)[0].note, "refunded");
   assert.equal(sql(`SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ${paidRef.user_id} AND course_id = ${paidRef.course_id} AND source = 'paid'`)[0].n, 0);
 

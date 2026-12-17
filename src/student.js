@@ -16,11 +16,12 @@ import { trackCode, CHECK, LOCK } from "./design/art.js";
 import { LAUNCH, trackFor, daysLeft } from "./catalog.js";
 
 const isStaff = (s) => !!s && (s.user.role === "admin" || s.user.role === "instructor");
-// Only same-site paths, with flash query params stripped so external login/signup links cannot inject banners.
+// Only same-site paths (re-checked after URL normalization), with flash query params stripped.
 const safeNext = (n) => {
-  if (typeof n !== "string" || !/^\/[^/\\]/.test(n)) return "/dashboard";
+  if (typeof n !== "string" || !/^\/(?![/\\])/.test(n)) return "/dashboard";
   try {
     const u = new URL(n, "https://x.invalid");
+    if (u.origin !== "https://x.invalid" || !/^\/(?![/\\])/.test(u.pathname)) return "/dashboard";
     u.searchParams.delete("ok"); u.searchParams.delete("err");
     return u.pathname + u.search + u.hash;
   } catch { return "/dashboard"; }

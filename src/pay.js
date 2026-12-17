@@ -14,6 +14,22 @@ export const payEnabled = (env) => typeof env.PAYSTACK_SECRET_KEY === "string" &
 export const payMode = (env) => (!payEnabled(env) ? "off" : env.PAYSTACK_SECRET_KEY.startsWith("sk_live_") ? "live" : "test");
 const audit = (env, uid, action, detail = "") => env.DB.prepare("INSERT INTO audit (user_id, action, detail) VALUES (?, ?, ?)").bind(uid, action, String(detail).slice(0, 300)).run().catch(() => {});
 
+const REFUNDS_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS order_refunds (
+    refund_id TEXT PRIMARY KEY,
+    order_reference TEXT NOT NULL,
+    amount_kobo INTEGER NOT NULL CHECK (amount_kobo > 0),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_order_refunds_ref ON order_refunds(order_reference)",
+];
+let refundsReady = false;
+async function ensureRefundsTable(env) {
+  if (refundsReady) return;
+  await env.DB.batch(REFUNDS_SCHEMA.map((s) => env.DB.prepare(s)));
+  refundsReady = true;
+}
+
 async function paystack(env, method, path, body) {
   const res = await fetch(apiBase(env) + path, {
     method,
@@ -160,13 +176,29 @@ export async function webhook(request, env) {
   } else if (evt?.event === "refund.processed") {
     const ref = String(evt.data?.transaction_reference || evt.data?.reference || "");
     if (ref) {
-      const o = await env.DB.prepare("SELECT user_id, course_id, course_title FROM orders WHERE reference = ?").bind(ref).first();
+      const o = await env.DB.prepare("SELECT user_id, course_id, course_title, amount_kobo FROM orders WHERE reference = ?").bind(ref).first();
       if (o) {
-        await env.DB.batch([
-          env.DB.prepare("UPDATE orders SET note='refunded' WHERE reference = ?").bind(ref),
-          env.DB.prepare("DELETE FROM enrollments WHERE user_id = ? AND course_id = ? AND source = 'paid'").bind(o.user_id, o.course_id),
-        ]);
-        await audit(env, o.user_id, "payment_refunded", `${ref} ${o.course_title}`);
+        const amount = Number(evt.data?.amount);
+        if (!Number.isInteger(amount) || amount <= 0) {
+          await env.DB.prepare("UPDATE orders SET note='refund_check_needed' WHERE reference = ?").bind(ref).run();
+          await audit(env, o.user_id, "payment_refund_unverified", `${ref} invalid amount ${evt.data?.amount ?? ""}`);
+        } else {
+          await ensureRefundsTable(env);
+          const rid = String(evt.data?.id ?? evt.data?.refund_reference ?? "").trim();
+          const refundKey = rid ? `ps:${rid}` : `hash:${await A.sha256(raw)}`;
+          await env.DB.prepare("INSERT OR IGNORE INTO order_refunds (refund_id, order_reference, amount_kobo) VALUES (?, ?, ?)").bind(refundKey, ref, amount).run();
+          const totalRefunded = (await env.DB.prepare("SELECT COALESCE(SUM(amount_kobo), 0) AS total FROM order_refunds WHERE order_reference = ?").bind(ref).first())?.total || 0;
+          if (totalRefunded >= o.amount_kobo) {
+            await env.DB.batch([
+              env.DB.prepare("UPDATE orders SET note='refunded' WHERE reference = ?").bind(ref),
+              env.DB.prepare("DELETE FROM enrollments WHERE user_id = ? AND course_id = ? AND source = 'paid'").bind(o.user_id, o.course_id),
+            ]);
+            await audit(env, o.user_id, "payment_refunded", `${ref} ${totalRefunded}/${o.amount_kobo} ${o.course_title}`);
+          } else {
+            await env.DB.prepare("UPDATE orders SET note=? WHERE reference = ?").bind(`partial_refund:${totalRefunded}/${o.amount_kobo}`, ref).run();
+            await audit(env, o.user_id, "payment_partial_refund", `${ref} ${totalRefunded}/${o.amount_kobo} ${o.course_title}`);
+          }
+        }
       }
     }
   } else if (evt?.event === "charge.dispute.create") {

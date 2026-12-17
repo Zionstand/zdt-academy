@@ -158,8 +158,9 @@ export async function workshopPost(request, env, ctx, url) {
   // Optional: forward to an automation (for example Make or a Google Sheet) that sends confirmation and reminder emails.
   if (env.LEAD_WEBHOOK) {
     const rec = { kind: "workshop", event: EVENT.id, email: vals.email, name: vals.name, phone: vals.phone, role: vals.role, task: vals.task, source: vals.src, at };
-    const headers = { "content-type": "application/json", ...(env.LEAD_WEBHOOK_SECRET ? { authorization: `Bearer ${env.LEAD_WEBHOOK_SECRET}` } : {}) };
-    ctx.wait(fetch(env.LEAD_WEBHOOK, { method: "POST", headers, body: JSON.stringify(rec), signal: AbortSignal.timeout(10000) }).catch((e) => console.error("workshop webhook", e?.message)));
+    const isHttps = String(env.LEAD_WEBHOOK).startsWith("https://");
+    const headers = { "content-type": "application/json", ...(isHttps && env.LEAD_WEBHOOK_SECRET ? { authorization: `Bearer ${env.LEAD_WEBHOOK_SECRET}` } : {}) };
+    ctx.wait(fetch(env.LEAD_WEBHOOK, { method: "POST", headers, body: JSON.stringify(rec), redirect: "manual", signal: AbortSignal.timeout(10000) }).catch((e) => console.error("workshop webhook", e?.message)));
   }
   ctx.wait(sendWorkshopEmails(env, vals));
   return thanksPage(env, ctx, vals.name);
