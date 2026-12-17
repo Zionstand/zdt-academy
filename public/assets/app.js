@@ -37,9 +37,13 @@
     btn.type = "button"; btn.className = "copy-btn"; btn.textContent = "Copy";
     btn.setAttribute("aria-label", b.tagName === "PRE" ? "Copy code" : "Copy prompt");
     btn.addEventListener("click", function () {
-      var strip = function (x) { return x.replace(/\s*Cop(y|ied)\s*$/, ""); };
-      var t = (b.tagName === "PRE" ? (b.querySelector("code") || b).innerText : Array.prototype.filter.call(b.querySelectorAll("p,li"), function (n) { return !(n.tagName === "P" && n.closest("li")) && !(n.tagName === "LI" && n.parentNode.closest("li")); }).map(function (n) { return (n.tagName === "LI" ? "- " : "") + n.innerText.replace(/\s*Cop(y|ied)\s*$/, ""); }).join("\n\n") || strip(b.innerText));
-      t = strip(t).trim();
+      // Read from a copy without the button, so no control text ("Copy", "Copied", "Press Ctrl+C") is ever copied.
+      var c = b.cloneNode(true);
+      c.querySelectorAll(".copy-btn").forEach(function (x) { x.remove(); });
+      var t = b.tagName === "PRE" ? (c.querySelector("code") || c).textContent
+        : Array.prototype.filter.call(c.querySelectorAll("p,li"), function (n) { return !(n.tagName === "P" && n.closest("li")) && !(n.tagName === "LI" && n.parentNode.closest("li")); })
+            .map(function (n) { return (n.tagName === "LI" ? "- " : "") + n.textContent.trim(); }).join("\n\n") || c.textContent;
+      t = t.trim();
       navigator.clipboard.writeText(t).then(function () { btn.textContent = "Copied"; btn.classList.add("is-done"); }, function () { btn.textContent = "Press Ctrl+C"; });
       setTimeout(function () { btn.textContent = "Copy"; btn.classList.remove("is-done"); }, 2000);
     });
