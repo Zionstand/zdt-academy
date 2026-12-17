@@ -7,12 +7,13 @@ import { render, csrf, ngn } from "./ui.js";
 import { audit, notFound } from "./student.js";
 import { dateBlock } from "./design/components.js";
 import { ARROW } from "./design/art.js";
-import { workshopOn } from "./catalog.js";
+import { workshopOn, WORKSHOP } from "./catalog.js";
+import { EVENT as WS_EVENT } from "./workshop.js";
 import { sendTemplate, siteUrl, later } from "./mail.js";
 
 export const TYPES = {
   webinar: { label: "Webinar", color: "#0f6b8f" },
-  workshop: { label: "Workshop", color: "#c0141f" },
+  workshop: { label: "Workshop", color: "#cf2634" },
   training: { label: "Training", color: "#6b4fa0" },
   conference: { label: "Conference", color: "#8a6508" },
   mentorship: { label: "Mentorship", color: "#16794c" },
@@ -45,14 +46,14 @@ const pill = (t) => `<span class="evpill" style="background:${typeInfo(t).color}
 const priceText = (e) => (e.price_ngn > 0 ? ngn(e.price_ngn) : "Free");
 const countFor = async (env, id) => (await env.DB.prepare("SELECT COUNT(*) AS n FROM event_signups WHERE event_id = ?").bind(id).first()).n;
 
-export const EVENTS_CSS = `.evpill{display:inline-block;padding:3px 11px;border-radius:99px;font:600 .72rem var(--body);color:#fff}
-.evrow{display:flex;gap:20px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid #e6e0d6;border-radius:16px;padding:18px 20px;margin-bottom:14px;text-decoration:none;color:inherit}
+export const EVENTS_CSS = `.evpill{display:inline-block;padding:3px 11px;border-radius:0;font:600 .72rem var(--body);color:#fff}
+.evrow{display:flex;gap:20px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid #d8d3c8;border-radius:0;padding:18px 20px;margin-bottom:14px;text-decoration:none;color:inherit}
 .evdate{flex:0 0 76px;text-align:center;line-height:1.05}.evdate b{display:block;font:600 2.3rem var(--head)}.evdate span{font-size:.8rem;color:var(--muted)}
 .evbody{flex:1 1 280px;min-width:0}.evbody h3{margin:6px 0 4px}.evcta{flex:0 1 200px}
-.evfilters{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 20px}.evfilters a{padding:8px 14px;border-radius:99px;background:#fff;border:1px solid #d9d2c6;text-decoration:none;color:var(--text);font-size:.88rem;font-weight:600}.evfilters a.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.evfilters{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 20px}.evfilters a{padding:8px 14px;border-radius:0;background:#fff;border:1px solid #d9d2c6;text-decoration:none;color:var(--text);font-size:.88rem;font-weight:600}.evfilters a.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.cal .dow{font-size:.75rem;color:var(--muted);font-weight:600;padding:4px}
-.cal .day{min-height:96px;background:#fff;border:1px solid #eee8dc;border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:4px;font-size:.78rem}.cal .day.out{background:transparent;border-color:transparent}.cal .day.today{border-color:var(--red)}
-.cal .day a{display:block;color:#fff;text-decoration:none;border-radius:6px;padding:3px 6px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
+.cal .day{min-height:96px;background:#fff;border:1px solid #e8e3d9;border-radius:0;padding:6px;display:flex;flex-direction:column;gap:4px;font-size:.78rem}.cal .day.out{background:transparent;border-color:transparent}.cal .day.today{border-color:var(--red)}
+.cal .day a{display:block;color:#fff;text-decoration:none;border-radius:0;padding:3px 6px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
 .calwrap{overflow-x:auto}.calwrap .cal{min-width:640px}
 @media(max-width:560px){.evdate{flex-basis:60px}.evdate b{font-size:1.8rem}}`;
 
@@ -79,6 +80,20 @@ const validYm = (s) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(s || "") ? s : "");
 const two = (n) => String(n).padStart(2, "0");
 const label = (t) => `<span class="micro evlabel"><i class="dot is-live"></i>${esc(typeInfo(t).label)}</span>`;
 
+// The free workshop has its own page (/workshop) and is not an events row; it is listed here from the same
+// LAUNCH.workshop setting, so changing that one date moves it on both pages.
+const workshopItem = () => ({ id: 0, slug: "", href: "/workshop", type: "workshop", status: "published", title: WS_EVENT.title,
+  starts_at: WORKSHOP.startUtc, ends_at: WORKSHOP.endUtc, location: "Online (Zoom)", price_ngn: 0, audience: "public",
+  summary: "Free 90 minute live workshop. Bring one real task from your week." });
+const withWorkshop = (rows, type, { past = false, ym = "", now = "" } = {}) => {
+  if (past || !workshopOn() || (type && type !== "workshop")) return rows;
+  const w = workshopItem();
+  if (now && w.ends_at < now) return rows; // list view: drop it once it has ended, like the query does for rows
+  if (ym && ![shiftMonth(ym, -1), ym, shiftMonth(ym, 1)].includes(w.starts_at.slice(0, 7))) return rows;
+  return [...rows, w].sort((a, b) => (a.starts_at < b.starts_at ? -1 : a.starts_at > b.starts_at ? 1 : 0));
+};
+const evHref = (e) => e.href || `/events/${esc(e.slug)}`;
+
 export async function eventsPage(env, ctx, url) {
   const type = TYPES[url.searchParams.get("type")] ? url.searchParams.get("type") : "";
   const view = url.searchParams.get("view") === "month" ? "month" : "list";
@@ -89,11 +104,12 @@ export async function eventsPage(env, ctx, url) {
   if (view === "month") {
     const ym = validYm(url.searchParams.get("m")) || datePart(nowIso()).slice(0, 7);
     const { results } = await env.DB.prepare(`SELECT * FROM events WHERE status = 'published' AND substr(starts_at,1,7) BETWEEN ? AND ?${type ? " AND type = ?" : ""} ORDER BY starts_at`).bind(shiftMonth(ym, -1), shiftMonth(ym, 1), ...(type ? [type] : [])).all();
-    main = `<div class="cal-head"><h2>${esc(monthName(ym))}</h2><div class="cal-nav"><a class="btn sec sm" href="${qs({ m: shiftMonth(ym, -1) })}" aria-label="Previous month">&larr;</a><a class="btn sec sm" href="${qs({ m: shiftMonth(ym, 1) })}" aria-label="Next month">&rarr;</a></div></div>${monthGrid(results, ym, (e) => `/events/${esc(e.slug)}`, true)}`;
+    main = `<div class="cal-head"><h2>${esc(monthName(ym))}</h2><div class="cal-nav"><a class="btn sec sm" href="${qs({ m: shiftMonth(ym, -1) })}" aria-label="Previous month">&larr;</a><a class="btn sec sm" href="${qs({ m: shiftMonth(ym, 1) })}" aria-label="Next month">&rarr;</a></div></div>${monthGrid(withWorkshop(results, type, { ym }), ym, evHref, true)}`;
   } else {
     const now = nowIso();
     const { results } = await env.DB.prepare(`SELECT * FROM events WHERE status IN ('published','cancelled') AND ends_at ${past ? "<" : ">="} ?${type ? " AND type = ?" : ""} ORDER BY starts_at ${past ? "DESC" : "ASC"} LIMIT 100`).bind(now, ...(type ? [type] : [])).all();
-    main = results.length ? `<ol class="timeline">${results.map((e) => eventRow(e)).join("")}</ol>` : `<div class="empty" data-reveal><p class="micro">${past ? "Archive" : "Calendar"}</p><h2>${past ? "No past events <em>yet</em>." : "No upcoming events <em>yet</em>."}</h2><p class="muted">New webinars, workshops and trainings are added often. Create a free account to hear about them first.</p><div class="ctas"><a class="btn" href="/signup">Sign up free ${ARROW}</a>${workshopOn() ? `<a class="lnk" href="/workshop">Free workshop, Sat 16 Jan ${ARROW}</a>` : ""}</div></div>`;
+    const rows = withWorkshop(results, type, { past, now });
+    main = rows.length ? `<ol class="timeline">${rows.map((e) => eventRow(e)).join("")}</ol>` : `<div class="empty" data-reveal><p class="micro">${past ? "Archive" : "Calendar"}</p><h2>${past ? "No past events <em>yet</em>." : "No upcoming events <em>yet</em>."}</h2><p class="muted">New webinars, workshops and trainings are added often. Create a free account to hear about them first.</p><div class="ctas"><a class="btn" href="/signup">Sign up free ${ARROW}</a>${workshopOn() ? `<a class="lnk" href="/workshop">Free workshop, ${esc(WORKSHOP.wdm)} ${ARROW}</a>` : ""}</div></div>`;
     main += `<p class="ev-more"><a class="lnk" href="${qs({ past: past ? "" : "1" })}">${past ? "See upcoming events" : "See past events"} ${ARROW}</a></p>`;
   }
   const body = `<section class="ch ch--void cat-hero"><div class="stage-grid" aria-hidden="true"></div><div class="wrap cat-hero-in"><div><p class="micro coord"><span>Events</span><span>All times WAT (UTC+1)</span></p><h1 class="t-display">Learn live <em>with Zionstand</em>.</h1><p class="lead">Webinars, workshops, trainings, conferences and mentorship sessions on AI, automation, digital infrastructure and business IT. Most are free.</p></div></div></section>${filters}<div class="ch ch--paper ev"><div class="wrap">${main}</div></div>`;
@@ -102,7 +118,7 @@ export async function eventsPage(env, ctx, url) {
 
 function eventRow(e) {
   const cancelled = e.status === "cancelled";
-  return `<li data-reveal><a class="tl${cancelled ? " is-off" : ""}" href="/events/${esc(e.slug)}">${dateBlock(e.starts_at)}<span class="tl-main">${label(e.type)}${cancelled ? ` <span class="tag">Cancelled</span>` : ""}<b>${esc(e.title)}</b><span class="mono small">${esc(timePart(e.starts_at))} WAT &middot; ${esc(e.location)} &middot; ${esc(priceText(e))}${e.audience === "learners" ? " &middot; for academy learners" : ""}</span>${e.summary ? `<span class="small muted">${esc(e.summary)}</span>` : ""}</span><span class="tl-go">${ARROW}</span></a></li>`;
+  return `<li data-reveal><a class="tl${cancelled ? " is-off" : ""}" href="${evHref(e)}">${dateBlock(e.starts_at)}<span class="tl-main">${label(e.type)}${cancelled ? ` <span class="tag">Cancelled</span>` : ""}<b>${esc(e.title)}</b><span class="mono small">${esc(timePart(e.starts_at))} WAT &middot; ${esc(e.location)} &middot; ${esc(priceText(e))}${e.audience === "learners" ? " &middot; for academy learners" : ""}</span>${e.summary ? `<span class="small muted">${esc(e.summary)}</span>` : ""}</span><span class="tl-go">${ARROW}</span></a></li>`;
 }
 
 async function findSignup(env, session, eventId) {
