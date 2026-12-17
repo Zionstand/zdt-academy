@@ -87,7 +87,7 @@ export async function coursePage(env, ctx, slug) {
 <div class="wrap"><dl class="tele-strip">${tele.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></div></section>
 <div class="ch ch--paper cd"><div class="wrap cd-grid"><div class="cd-main">${c.description_md ? `<section aria-labelledby="about-h"><p class="micro cd-k">About this course</p><h2 id="about-h" class="vh">About this course</h2><div class="prose">${renderMarkdown(c.description_md)}</div></section>` : ""}
 <section class="cd-syll" aria-labelledby="curr-h"><header class="cd-syll-h"><p class="micro cd-k">Curriculum</p><h2 id="curr-h">The syllabus</h2><p class="micro">${curr.length} module${curr.length === 1 ? "" : "s"} &middot; ${all.length} lesson${all.length === 1 ? "" : "s"}${mins ? ` &middot; ${mins} min` : ""}</p></header>${syll ? `<ol class="mods">${syll}</ol>` : '<p class="muted">Lessons are being added.</p>'}</section>${await courseResources(env, c.id, has)}</div>
-<aside class="rail" aria-label="Enrolment"><div class="rail-in">${has && all.length ? `<div class="rail-prog"><p class="micro">Your progress <b>${pct}%</b></p><div class="bar"><i style="width:${pct}%"></i></div></div>` : !paid ? `<p class="rail-price">Free</p>` : ""}${cta}<ul class="trust">${trust.map((x) => `<li>${CHECK}<span>${x}</span></li>`).join("")}</ul></div></aside></div></div>`;
+<aside class="rail" aria-label="Enrolment"><div class="rail-in">${has && all.length ? `<div class="rail-prog"><p class="micro">Your progress <b>${pct}%</b></p><div class="bar"><i style="width:${pct}%"></i></div></div>` : !paid ? `<p class="rail-price">Free</p>` : ""}${cta}<ul class="trust">${trust.map((x) => `<li>${CHECK}<span>${x}</span></li>`).join("")}</ul>${paid ? `<p class="rail-legal">Before you pay, read our <a href="/refunds">refund policy</a> and <a href="/terms">terms</a>.</p>` : ""}</div></aside></div></div>`;
   return render({ ...ctx, bodyClass: "pg-course", title: `${c.title} | Zionstand Academy`, desc: c.summary, body, robots: c.status === "published" ? "" : "noindex", formHosts: payFormHosts(env) });
 }
 
@@ -129,7 +129,7 @@ export async function lessonPage(env, ctx, slug, lessonId) {
   const complete = has && ctx.session
     ? `<form method="post" action="/learn/${esc(slug)}/${lesson.id}/complete" style="display:inline">${csrf(ctx.session)}<button class="btn ${isDone ? "sec" : ""}" type="submit">${isDone ? "Completed. Undo" : "Mark complete"}</button></form>`
     : `<a class="btn" href="/courses/${esc(slug)}">Enrol to track progress</a>`;
-  const body = `<section class="section"><div class="wrap"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><div class="lesson-layout" style="margin-top:14px"><nav class="syll" aria-label="Course lessons"><details open class="syll-d"><summary>Course lessons</summary>${side}</details></nav><article><h1 style="font-size:clamp(1.6rem,3.4vw,2.4rem);margin-bottom:18px">${esc(lesson.title)}</h1>${videoEmbed(lesson.video_url)}${mod && mod.lessons[0]?.id === lesson.id ? activityCard(slug, curr.indexOf(mod) + 1) : ""}<div class="prose">${renderMarkdown(lesson.body_md)}</div>${await lessonDownloads(env, lesson.id, has)}<div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #e6e0d6"><div>${prev && (has || prev.free_preview) ? `<a class="btn sec sm" href="/learn/${esc(slug)}/${prev.id}">&larr; Previous</a>` : ""}</div><div class="row">${complete}${toCheckpoint ? `<a class="btn sm" href="/learn/${esc(slug)}/m/${mod.id}">Module checkpoint &rarr;</a>` : next && (has || next.free_preview) ? `<a class="btn sm" href="/learn/${esc(slug)}/${next.id}">Next &rarr;</a>` : ""}</div></div></article></div></div></section>`;
+  const body = `<section class="section"><div class="wrap"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><div class="lesson-layout" style="margin-top:14px"><nav class="syll" aria-label="Course lessons"><details open class="syll-d"><summary>Course lessons</summary>${side}</details></nav><article><h1 style="font-size:clamp(1.6rem,3.4vw,2.4rem);margin-bottom:18px">${esc(lesson.title)}</h1>${videoEmbed(lesson.video_url)}${mod && mod.lessons[0]?.id === lesson.id ? activityCard(slug, curr.indexOf(mod) + 1) : ""}<div class="prose lesson-prose">${renderMarkdown(lesson.body_md)}</div>${await lessonDownloads(env, lesson.id, has)}<div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #d8d3c8"><div>${prev && (has || prev.free_preview) ? `<a class="btn sec sm" href="/learn/${esc(slug)}/${prev.id}">&larr; Previous</a>` : ""}</div><div class="row">${complete}${toCheckpoint ? `<a class="btn sm" href="/learn/${esc(slug)}/m/${mod.id}">Module checkpoint &rarr;</a>` : next && (has || next.free_preview) ? `<a class="btn sm" href="/learn/${esc(slug)}/${next.id}">Next &rarr;</a>` : ""}</div></div></article></div></div></section>`;
   return render({ ...ctx, title: `${lesson.title} | ${c.title}`, body, desc: c.summary });
 }
 
@@ -211,14 +211,15 @@ export async function loginPost(request, env, ctx) {
 }
 
 export function signupPage(ctx, { next = "", msg = "", v = {}, status = 200 } = {}) {
-  return render({ ...ctx, status, title: "Create your account | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Create your free account</h1><p class="muted small" style="margin-top:6px">Free courses are open to everyone.</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/signup"><input type="hidden" name="next" value="${esc(next)}"><label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" autocomplete="name" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required><label for="p">Password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><p style="margin-top:20px"><button class="btn" type="submit">Create account</button></p></form><p class="small muted" style="margin-top:16px">Already registered? <a href="/login${next ? "?next=" + encodeURIComponent(next) : ""}">Log in</a></p>`) });
+  return render({ ...ctx, status, title: "Create your account | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Create your free account</h1><p class="muted small" style="margin-top:6px">Free courses are open to everyone.</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/signup"><input type="hidden" name="next" value="${esc(next)}"><label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" autocomplete="name" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required><label for="ph">WhatsApp number <small class="muted">(optional, for class reminders)</small></label><input id="ph" type="tel" name="phone" value="${esc(v.phone || "")}" inputmode="tel" autocomplete="tel" placeholder="+234 803 000 0000" maxlength="30"><label for="p">Password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label class="check"><input type="checkbox" name="consent" value="1"${v.consent ? " checked" : ""} required> <span>I agree to the <a href="/terms" target="_blank" rel="noopener">terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy notice</a>, and to get emails about my courses. I can turn off reminders at any time in my account.</span></label><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><p style="margin-top:20px"><button class="btn" type="submit">Create account</button></p></form><p class="small muted" style="margin-top:16px">Already registered? <a href="/login${next ? "?next=" + encodeURIComponent(next) : ""}">Log in</a></p>`) });
 }
 
 export async function signupPost(request, env, ctx) {
   if (!A.originOk(request)) return new Response("Forbidden", { status: 403 });
   const f = await request.formData();
   const next = safeNext(f.get("next")), name = String(f.get("name") || "").trim().slice(0, 100), email = String(f.get("email") || "").trim().toLowerCase(), pw = String(f.get("password") || "");
-  const v = { name, email };
+  const phone = String(f.get("phone") || "").trim().replace(/\s+/g, " ").slice(0, 30), consent = f.get("consent") === "1";
+  const v = { name, email, phone, consent };
   if (f.get("website")) return redirect("/");
   const k = "su:" + A.clientIp(request);
   if (await A.rateLimited(env.DB, k, 6, 3600)) return signupPage(ctx, { next, v, msg: "Too many sign-ups from this network. Try again in an hour.", status: 429 });
@@ -226,13 +227,30 @@ export async function signupPost(request, env, ctx) {
   if (!A.emailOk(email)) return signupPage(ctx, { next, v, msg: "Enter a valid email address.", status: 400 });
   const prob = A.passwordProblem(pw);
   if (prob) return signupPage(ctx, { next, v, msg: prob, status: 400 });
+  if (phone && !/^\+?[0-9 ()-]{7,30}$/.test(phone)) return signupPage(ctx, { next, v, msg: "Enter a WhatsApp number with digits only, like +234 803 000 0000, or leave it empty.", status: 400 });
+  if (!consent) return signupPage(ctx, { next, v, msg: "Please tick the box to agree to the terms and privacy notice.", status: 400 });
   await A.recordFailure(env.DB, k);
   if (await env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first()) return signupPage(ctx, { next, v, msg: "That email already has an account. Try logging in.", status: 409 });
   const h = await A.hashPassword(pw, iters(env));
-  const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role) VALUES (?, ?, ?, ?, ?, 'student')").bind(email, name, h.hash, h.salt, h.iterations).run();
+  const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role, phone, consent_at) VALUES (?, ?, ?, ?, ?, 'student', ?, datetime('now'))").bind(email, name, h.hash, h.salt, h.iterations, phone).run();
   await audit(env, r.meta.last_row_id, "signup", email);
   await later(ctx, sendTemplate(env, "welcome", { id: r.meta.last_row_id, email, name }, { link: `${siteUrl(env)}/` }, { dedupe: `welcome:${r.meta.last_row_id}` }));
-  return redirect(next, 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id)) });
+  const cookie = { "set-cookie": A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id)) };
+  // Signed up from a free course page: enrol straight away and open Lesson 1. Paid courses never auto-enrol.
+  const m = /^\/courses\/([a-z0-9-]{1,120})\/?$/.exec(next);
+  if (m) {
+    try {
+      const c = await env.DB.prepare("SELECT price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(m[1]).first();
+      if (c && !(c.price_ngn > 0)) {
+        const res = await enroll(env, { ...ctx, session: { user: { id: r.meta.last_row_id, email, name, role: "student" } } }, m[1]);
+        const to = res.headers.get("location");
+        if (to && to.startsWith("/")) return redirect(to, 303, cookie);
+      }
+    } catch (e) {
+      console.error("signup auto-enrol failed", m[1], e && e.message); // the account exists: still sign them in
+    }
+  }
+  return redirect(next, 303, cookie);
 }
 
 export async function setupGet(request, env, ctx, url, reset) {

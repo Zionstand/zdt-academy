@@ -236,7 +236,7 @@ a.tl:hover .tl-go{background:var(--crimson);border-color:var(--crimson);color:#f
 .cal .day{min-height:110px;padding:8px;display:flex;flex-direction:column;gap:6px;border-right:1px solid var(--hair-2);border-bottom:1px solid var(--hair-2);background:var(--plate);font-size:.8rem}
 .cal .day.out{background:transparent}.cal .day.today{box-shadow:inset 0 2px 0 var(--crimson)}
 .calwrap--pub .day a{display:block;padding:6px 8px;border-left:2px solid var(--crimson);background:var(--paper);color:var(--ink);text-decoration:none;font-weight:500;line-height:1.3;overflow-wrap:anywhere}.calwrap--pub .day a:hover{background:#fbeeee}.calwrap--pub .day a .micro{color:var(--crimson);display:block}
-.calwrap:not(.calwrap--pub) .day a{display:block;color:#fff;text-decoration:none;border-radius:3px;padding:3px 6px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
+.calwrap:not(.calwrap--pub) .day a{display:block;color:#fff;text-decoration:none;border-radius:0;padding:3px 6px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
 .ev-hero .crumbs{margin-bottom:var(--s7)}
 .ev-hero-in{display:grid;grid-template-columns:140px 1fr;gap:clamp(24px,4vw,64px);align-items:start;padding-bottom:clamp(48px,6vw,80px)}
 .ev-hero .dblock .micro{color:var(--on-d-3)}.ev-hero .dblock .micro:first-child{color:var(--crimson-hi)}.ev-hero .dblock b{font-size:clamp(4rem,3rem + 3vw,6.5rem);color:#fff}
@@ -327,3 +327,38 @@ a.tl:hover .tl-go{background:var(--crimson);border-color:var(--crimson);color:#f
 .lastcall small{font:700 .58rem var(--f-sans);letter-spacing:.18em;text-transform:uppercase;color:#ffe1e1}
 .lastcall h2{font:700 clamp(2.6rem,1.2rem + 4vw,4.6rem)/.95 var(--f-display);letter-spacing:-.08em;margin:12px 0 0;max-width:700px}
 .lastcall p{font-size:.82rem;color:#ffe4e2;margin-top:14px}
+
+/* ---------- certificate (public, verifiable, printable A4 landscape) ---------- */
+.certwrap{max-width:980px}
+.certx{position:relative;overflow:hidden;aspect-ratio:1.414;background:var(--plate);border:1px solid var(--hair);box-shadow:0 30px 60px -40px rgba(21,21,18,.45);padding:clamp(40px,8.4vw,86px) clamp(40px,8vw,92px) clamp(36px,7.6vw,78px) clamp(44px,8.6vw,98px);display:flex;flex-direction:column;justify-content:space-between;gap:clamp(10px,1.8vw,22px)}
+.certx::before{content:"";position:absolute;inset:0 auto 0 0;width:7px;background:var(--crimson);z-index:2}
+.certx .cert-frame{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+.certx>*:not(.cert-frame){position:relative;z-index:1}
+.certx-top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--hair);padding-bottom:clamp(8px,1.4vw,16px)}
+.certx-brand{display:flex;align-items:center;gap:9px;color:var(--ink)}.certx-brand svg{width:18px;height:20px}
+.certx-brand b{font:800 1.05rem/1 var(--f-display);letter-spacing:-.06em}.certx-brand span{font:700 .56rem var(--f-sans);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3)}
+.certx-k{font:700 .6rem var(--f-sans);letter-spacing:.2em;text-transform:uppercase;color:var(--crimson)}
+.certx-body{padding-right:clamp(0px,12vw,120px)}
+.certx-s{font-size:clamp(.8rem,.7rem + .4vw,1rem);color:var(--ink-3)}
+.certx-name{font:800 clamp(1.9rem,.9rem + 4.2vw,4.4rem)/.95 var(--f-display);letter-spacing:-.07em;margin:clamp(6px,1vw,12px) 0 clamp(10px,1.6vw,20px);max-width:none;overflow-wrap:anywhere}
+.certx-course{font:700 clamp(1.15rem,.8rem + 1.5vw,2.1rem)/1.05 var(--f-display);letter-spacing:-.05em;margin-top:6px;color:var(--ink)}
+.certx-foot{display:grid;grid-template-columns:auto auto 1fr auto;align-items:end;gap:clamp(14px,3vw,40px);border-top:1px solid var(--ink);padding-top:clamp(10px,1.4vw,16px)}
+.certx-foot dt{font:700 .54rem var(--f-sans);letter-spacing:.16em;text-transform:uppercase;color:var(--ink-3)}
+.certx-foot dd{margin:4px 0 0;font-size:clamp(.72rem,.66rem + .25vw,.9rem);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.certx-seal{align-self:end;margin:clamp(-96px,-9vw,-40px) 0 0;line-height:0}.certx-seal .seal{width:clamp(64px,10vw,104px);height:auto;filter:drop-shadow(0 6px 10px rgba(21,21,18,.12))}
+/* On screen only: a gentle tilt toward the pointer and a light sheen (app.js sets --rx/--ry/--mx/--my). Off under reduced motion and in print. */
+@media screen and (prefers-reduced-motion:no-preference){
+.certwrap{perspective:1400px}
+.certx[data-tilt]{transform:rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));transform-style:preserve-3d;transition:transform .5s var(--ease),box-shadow .5s var(--ease);will-change:transform}
+.certx[data-tilt].is-live{transition:transform .08s linear}
+.certx[data-tilt]::after{content:"";position:absolute;inset:0;z-index:3;pointer-events:none;background:radial-gradient(520px circle at var(--mx,50%) var(--my,30%),rgba(255,255,255,.55),rgba(255,255,255,0) 60%),linear-gradient(115deg,transparent 38%,rgba(181,148,91,.16) 48%,rgba(255,255,255,.22) 50%,rgba(181,148,91,.12) 52%,transparent 62%);background-size:100% 100%,250% 100%;background-position:0 0,var(--sx,100%) 0;mix-blend-mode:soft-light;opacity:0;transition:opacity .4s var(--ease)}
+.certx[data-tilt].is-live::after{opacity:1}
+}
+@media(max-width:640px){.certx{aspect-ratio:auto;min-height:460px}.certx-body{padding-right:76px}.certx-foot{grid-template-columns:1fr 1fr}.certx-foot div:nth-child(3){grid-column:1/-1}.certx-seal{position:absolute;right:0;bottom:calc(100% + 8px);margin:0}}
+@media print{@page{size:A4 landscape;margin:10mm}.certpage{padding:0}.certwrap{max-width:none;width:100%;perspective:none}.certx{box-shadow:none;border:0;height:186mm;aspect-ratio:auto;transform:none!important;padding:19mm 20mm 19mm 22mm;break-inside:avoid;page-break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}.certx::after{display:none}.certx-seal .seal{width:26mm;filter:none}.certx-seal{margin-top:-22mm}}
+.certx-share{margin-top:22px;text-align:center}.certx-share h2{font-size:1.5rem}.certx-share .muted{margin:6px auto 14px;max-width:56ch}
+.certx-btns{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}.certx-actions{margin-top:18px}
+
+/* Small phones: ease the tight display tracking so big headlines stay readable. */
+@media(max-width:479px){.hx h1,.sx h2{letter-spacing:-.05em}}
+.rail-legal{margin-top:14px;font-size:.8rem;line-height:1.5;color:var(--ink-3)}.rail-legal a{color:var(--ink);text-decoration:underline;text-underline-offset:2px}.rail-legal a:hover{color:var(--crimson)}

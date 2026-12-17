@@ -4,7 +4,7 @@
 import { esc } from "../../shared/html.js";
 import { ASSET_V } from "./asset-version.js";
 import { MARK, ARROW } from "./art.js";
-import { LAUNCH, workshopOn } from "../catalog.js";
+import { LAUNCH, WORKSHOP, workshopOn } from "../catalog.js";
 
 export const FONTS = "https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Manrope:wght@700;800&display=swap";
 const CSS_FILES = ["tokens", "base", "editorial", "motion"];
@@ -32,7 +32,7 @@ export function header({ session, path = "", csrfField = "" }) {
   const staff = session && (session.user.role === "admin" || session.user.role === "instructor");
   const { main } = links(session, staff);
   const cur = (href) => (href !== "/#teams" && (path === href.replace(/\/$/, "") || (href.length > 1 && path.startsWith(href.replace(/\/$/, "") + "/"))) ? ' aria-current="page"' : "");
-  const live = !session && workshopOn() ? `<a class="live" href="${esc(LAUNCH.workshop.url)}" title="Free live workshop, ${esc(LAUNCH.workshop.label)}"><i></i>Live &middot; 16 Jan</a>` : "";
+  const live = !session && workshopOn() ? `<a class="live" href="${esc(LAUNCH.workshop.url)}" title="Free live workshop, ${esc(LAUNCH.workshop.label)}"><i></i>Live &middot; ${esc(WORKSHOP.dm)}</a>` : "";
   const tail = session
     ? `<form method="post" action="/logout">${csrfField}<button type="submit">Log out</button></form>`
     : `<a href="/login"${cur("/login")}>Log in</a><a class="btn sm" href="/signup">Start free</a>`;
@@ -41,7 +41,7 @@ export function header({ session, path = "", csrfField = "" }) {
     : `<a href="/login">Log in <small>ACCOUNT</small></a><a class="btn" href="/signup">Start free</a>`;
   return `<a class="skip" href="#main">Skip to content</a><header class="hdr"><div class="wrap"><a class="brand" href="/" aria-label="Zionstand Academy home">${MARK(20)}<b>Zionstand</b><span>Academy</span></a>`
     + `<nav class="nav" aria-label="Main">${live}${main.map(([h, t]) => `<a href="${h}"${cur(h)}>${t}</a>`).join("")}${tail}</nav>`
-    + `<details class="drawer"><summary aria-label="Menu">Menu <i aria-hidden="true"></i></summary><nav class="drawer-panel" aria-label="Main">${main.map(([h, t], i) => `<a href="${h}">${t} <small>${String(i + 1).padStart(2, "0")}</small></a>`).join("")}${live ? `<a href="${esc(LAUNCH.workshop.url)}">Free workshop <small>SAT 16 JAN</small></a>` : ""}${dTail}</nav></details></div></header>`;
+    + `<details class="drawer"><summary aria-label="Menu">Menu <i aria-hidden="true"></i></summary><nav class="drawer-panel" aria-label="Main">${main.map(([h, t], i) => `<a href="${h}">${t} <small>${String(i + 1).padStart(2, "0")}</small></a>`).join("")}${live ? `<a href="${esc(LAUNCH.workshop.url)}">Free workshop <small>${esc(WORKSHOP.wdm.toUpperCase())}</small></a>` : ""}${dTail}</nav></details></div></header>`;
 }
 
 export function footer() {

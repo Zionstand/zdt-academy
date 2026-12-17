@@ -79,7 +79,7 @@ const get = (path, cookie, headers = {}) => fetch(B + path, { redirect: "manual"
 const cookieOf = (r) => (r.headers.get("set-cookie") || "").split(";")[0];
 async function csrfFor(path, cookie) { const t = await (await get(path, cookie)).text(); return (t.match(/name="_csrf" value="([^"]+)"/) || [])[1]; }
 async function signup(name, email) {
-  const r = await post("/signup", { name, email, password: PW, next: "" });
+  const r = await post("/signup", { name, email, password: PW, next: "", consent: "1" });
   assert.equal(r.status, 303); return { cookie: cookieOf(r), raw: r.headers.get("set-cookie") };
 }
 async function setupStaff(token, email) {
@@ -89,6 +89,20 @@ async function setupStaff(token, email) {
 const id = (email) => sql(`SELECT id FROM users WHERE email='${email}'`)[0].id;
 
 let ada, bob, admin, inst, t;
+
+test("0. sign-up needs the consent tickbox and stores the optional WhatsApp number", async () => {
+  const page = await (await get("/signup")).text();
+  assert.match(page, /name="phone"/); assert.match(page, /name="consent" value="1"[^>]*required/);
+  let r = await post("/signup", { name: "Noc", email: "noc@x.io", password: PW, next: "" });
+  assert.equal(r.status, 400); assert.match(await r.text(), /tick the box/);
+  assert.equal(sql("SELECT COUNT(*) AS n FROM users WHERE email='noc@x.io'")[0].n, 0);
+  r = await post("/signup", { name: "Pho", email: "pho@x.io", password: PW, next: "", consent: "1", phone: "call me" });
+  assert.equal(r.status, 400); assert.match(await r.text(), /digits only/);
+  r = await post("/signup", { name: "Pho", email: "pho@x.io", password: PW, next: "", consent: "1", phone: "+234 803 000 0000" });
+  assert.equal(r.status, 303);
+  const u = sql("SELECT phone, consent_at FROM users WHERE email='pho@x.io'")[0];
+  assert.equal(u.phone, "+234 803 000 0000"); assert.ok(u.consent_at);
+});
 
 test("1. login cookie is SameSite=Lax; POSTs still need same origin and the CSRF token", async () => {
   const s = await signup("Ada", "ada@x.io");
@@ -239,9 +253,13 @@ test("7. public sign-ups: workshop limits, no Zoom link on public pages, no regi
   for (let i = 0; i < 5; i++) assert.equal((await post("/workshop", { name: "W", email: "same@x.io", consent: "1" })).status, 200);
   assert.equal(sql("SELECT COUNT(*) AS n FROM login_attempts WHERE key = 'wse:same@x.io'")[0].n, 3);
   assert.ok(!(await (await get("/workshop/calendar.ics")).text()).includes("WSSECRET"));
-  const a = await (await post("/events/web1/register", { name: "C", email: "cy@x.io" })).text();
-  const b = await (await post("/events/web1/register", { name: "C", email: "cy@x.io" })).text();
+  const no = await post("/events/web1/register", { name: "C", email: "cy@x.io" });
+  assert.equal(no.status, 400); assert.match(await no.text(), /tick the box/);
+  assert.equal(sql("SELECT COUNT(*) AS n FROM event_signups WHERE email='cy@x.io'")[0].n, 0);
+  const a = await (await post("/events/web1/register", { name: "C", email: "cy@x.io", consent: "1" })).text();
+  const b = await (await post("/events/web1/register", { name: "C", email: "cy@x.io", consent: "1" })).text();
   for (const x of [a, b]) { assert.ok(!x.includes("EVENTSECRET")); assert.ok(!x.includes("already registered")); }
+  assert.ok(sql("SELECT consent_at FROM event_signups WHERE email='cy@x.io'")[0].consent_at);
 });
 
 test("7b. flash text comes from a cookie, never the URL; text responses carry safety headers", async () => {

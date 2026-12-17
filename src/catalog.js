@@ -11,9 +11,11 @@ export const LAUNCH = {
     opensLabel: "Monday 1 February 2027",
     closesLabel: "Sunday 31 January",
   },
+  // The free workshop: change date/start/end here and /workshop, /events, the header, the .ics and emails all follow.
   workshop: {
-    date: "2027-01-16", // hidden after this day
-    label: "Saturday 16 January 2027, 11:00 to 12:30 WAT",
+    date: "2027-01-30", // Lagos date; hidden after this day
+    start: "11:00", // WAT (UTC+1)
+    end: "12:30",
     url: "/workshop?src=academy",
   },
   support: "info@zionstand.com",
@@ -70,6 +72,28 @@ export const TRACKS = [
 export const lagosToday = () => new Date(Date.now() + 3600e3).toISOString().slice(0, 10); // WAT is UTC+1 all year
 export const daysLeft = (iso) => Math.round((Date.parse(iso + "T00:00:00Z") - Date.parse(lagosToday() + "T00:00:00Z")) / 864e5);
 export const workshopOn = () => daysLeft(LAUNCH.workshop.date) >= 0;
+
+// Every workshop date string is derived from LAUNCH.workshop, so there is one setting to change.
+const wsD = new Date(LAUNCH.workshop.date + "T12:00:00Z");
+const wsPart = (o) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...o }).format(wsD);
+const [wsWd, wsWdS, wsMon, wsMonS] = [wsPart({ weekday: "long" }), wsPart({ weekday: "short" }), wsPart({ month: "long" }), wsPart({ month: "short" })];
+const wsDay = wsD.getUTCDate(), wsYear = wsD.getUTCFullYear();
+const wsUtc = (hm) => new Date(`${LAUNCH.workshop.date}T${hm}:00+01:00`).toISOString().slice(0, 19) + "Z";
+export const WORKSHOP = {
+  date: LAUNCH.workshop.date,
+  startUtc: wsUtc(LAUNCH.workshop.start), // e.g. 2027-01-30T10:00:00Z
+  endUtc: wsUtc(LAUNCH.workshop.end),
+  time: `${LAUNCH.workshop.start} to ${LAUNCH.workshop.end} WAT`,
+  start: LAUNCH.workshop.start,
+  end: LAUNCH.workshop.end,
+  day: `${wsWd} ${wsDay} ${wsMon}`, // Saturday 30 January
+  dayYear: `${wsWd} ${wsDay} ${wsMon} ${wsYear}`, // Saturday 30 January 2027
+  short: `${wsWdS} ${wsDay} ${wsMonS} ${wsYear}`, // Sat 30 Jan 2027
+  wdm: `${wsWdS} ${wsDay} ${wsMonS}`, // Sat 30 Jan
+  dm: `${wsDay} ${wsMonS}`, // 30 Jan
+};
+WORKSHOP.label = `${WORKSHOP.dayYear}, ${WORKSHOP.time}`;
+LAUNCH.workshop.label = WORKSHOP.label;
 
 // Which track a course belongs to (by slug), with its index, for covers and track codes.
 export function trackFor(slug) {
