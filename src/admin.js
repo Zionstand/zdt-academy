@@ -17,16 +17,56 @@ import * as N from "./nudges.js";
 const back = (path, ok, err) => redirect(`${path}?${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
 const int = (v, d = 0) => { const n = parseInt(String(v), 10); return Number.isFinite(n) ? n : d; };
 const wrap = (inner) => `<section class="section"><div class="wrap">${inner}</div></section>`;
-// Tabs marked true are admin-only; instructors do not see them (handleAdmin also refuses the routes).
-const TABS = [["/admin/", "Overview"], ["/admin/courses", "Courses"], ["/admin/progress", "Progress"], ["/admin/reviews", "Reviews"], ["/admin/students", "Students", true], ["/admin/orders", "Orders", true], ["/admin/workshop", "Workshop", true], ["/admin/events", "Events"], ["/admin/badges", "Badges"], ["/admin/emails", "Emails", true], ["/admin/team", "Team", true]];
-const subnav = (path, role = "instructor") => `<div class="row" style="margin-bottom:22px">${TABS.filter(([, , adminOnly]) => !adminOnly || role === "admin").map(([h, l]) => `<a class="btn ${path === h || (h !== "/admin/" && path.startsWith(h)) ? "" : "sec"} sm" href="${h}">${l}</a>`).join("")}</div>`;
+// The sidebar in ui.js adminShell replaces the old row of pill buttons (admin-only items are hidden from instructors there). Pages still call subnav(), so it returns nothing.
+const subnav = () => "";
 
 const PREVIEW_JS = `(function(){var f=document.querySelector('form[data-csrf]'),csrf=f.dataset.csrf,md=document.getElementById('md'),pv=document.getElementById('pv'),t;function go(){clearTimeout(t);t=setTimeout(function(){fetch('/admin/preview',{method:'POST',headers:{'content-type':'application/json','x-csrf':csrf},body:JSON.stringify({md:md.value})}).then(function(r){return r.json()}).then(function(d){pv.innerHTML=d.html}).catch(function(){})},300)}md.addEventListener('input',go);go()})();`;
 
 async function overview(env, ctx) {
-  const c = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM courses WHERE status='published') AS pub, (SELECT COUNT(*) FROM courses WHERE status='draft') AS dr, (SELECT COUNT(*) FROM users WHERE role='student') AS st, (SELECT COUNT(*) FROM enrollments) AS en, (SELECT COUNT(*) FROM progress) AS pr").first();
-  const k = await L.adminCounts(env);
-  return render({ ...ctx, title: "Manage | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path, ctx.session.user.role)}<h1 style="font-size:2rem">Overview</h1><p class="muted" style="margin-top:6px">Payments: <b>${{ off: "not set up yet", test: "TEST mode (no real money)", live: "LIVE" }[payMode(env)]}</b></p><div class="grid g3" style="margin:20px 0">${[[c.pub, "Published courses"], [c.dr, "Draft courses"], [c.st, "Students"], [c.en, "Enrolments"], [c.pr, "Lessons completed"], [`<a href="/admin/reviews" style="color:inherit">${k.waiting}</a>`, "Assignments waiting for review"], [`<a href="/admin/progress" style="color:inherit">${k.certs}</a>`, "Certificates issued"]].map(([n, l]) => `<div class="card"><b style="font:600 2rem var(--head);display:block">${n}</b>${l}</div>`).join("")}</div><a class="btn" href="/admin/courses/new">Create a course</a>`) });
+  const DB = env.DB;
+  const k = await DB.prepare(`SELECT
+    (SELECT COUNT(*) FROM users WHERE role='student') AS learners,
+    (SELECT COUNT(*) FROM users WHERE role='student' AND created_at >= datetime('now','-7 days')) AS new7,
+    (SELECT COUNT(DISTINCT user_id) FROM progress WHERE completed_at >= datetime('now','-7 days')) AS active7,
+    (SELECT COALESCE(SUM(amount_kobo),0) FROM orders WHERE status='paid' AND COALESCE(paid_at,created_at) >= strftime('%Y-%m-01','now')) AS rev_kobo,
+    (SELECT COUNT(*) FROM orders WHERE status='paid' AND COALESCE(paid_at,created_at) >= strftime('%Y-%m-01','now')) AS rev_n,
+    (SELECT COUNT(*) FROM certificates) AS certs,
+    (SELECT COUNT(*) FROM certificates WHERE issued_at >= datetime('now','-7 days')) AS certs7,
+    (SELECT COUNT(*) FROM submissions WHERE status='submitted') AS waiting,
+    (SELECT COUNT(*) FROM courses WHERE status='draft') AS drafts,
+    (SELECT COUNT(*) FROM email_log WHERE status='failed' AND created_at >= datetime('now','-7 days')) AS mailfail`).first();
+  const weeks = (await DB.prepare("SELECT CAST((julianday('now') - julianday(created_at)) / 7 AS INTEGER) AS w, COUNT(*) AS n FROM enrollments WHERE created_at >= datetime('now','-56 days') GROUP BY w").all()).results;
+  const wk = Array.from({ length: 8 }, (_, i) => (weeks.find((r) => r.w === 7 - i) || { n: 0 }).n);
+  const max = Math.max(1, ...wk);
+  const ev = (await DB.prepare("SELECT e.id, e.title, e.type, e.starts_at, e.capacity, (SELECT COUNT(*) FROM event_signups s WHERE s.event_id=e.id) AS regs FROM events e WHERE e.status='published' AND e.ends_at >= strftime('%Y-%m-%dT%H:%M:%SZ','now') ORDER BY e.starts_at LIMIT 4").all()).results;
+  let ws = null;
+  try { ws = await DB.prepare("SELECT COUNT(*) AS n, SUM(created_at >= datetime('now','-7 days')) AS n7 FROM workshop_registrations").first(); } catch { ws = null; }
+  const courses = (await DB.prepare(`SELECT c.id, c.title, c.slug, c.status, c.price_ngn,
+    (SELECT COUNT(*) FROM lessons l WHERE l.course_id=c.id) AS lessons,
+    (SELECT COUNT(*) FROM enrollments e WHERE e.course_id=c.id) AS learners,
+    (SELECT COUNT(*) FROM progress p JOIN lessons l ON l.id=p.lesson_id JOIN enrollments e ON e.user_id=p.user_id AND e.course_id=l.course_id WHERE l.course_id=c.id) AS done,
+    (SELECT COUNT(*) FROM certificates x WHERE x.course_id=c.id) AS certs
+    FROM courses c ORDER BY c.status='published' DESC, c.position, c.id LIMIT 12`).all()).results;
+  const num = (n) => Number(n || 0).toLocaleString("en-NG");
+  const wat = (iso) => new Date(new Date(iso).getTime() + 3600e3);
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const hello = ctx.session.user.name ? esc(String(ctx.session.user.name).split(" ")[0]) : "there";
+  const kpi = (label, val, note) => `<div class="kpi"><span>${label}</span><b>${val}</b>${note ? `<small>${note}</small>` : ""}</div>`;
+  const todo = (href, text, n, doneText) => n ? `<a class="todo" href="${href}"><span>${text}</span><b>${num(n)}</b></a>` : doneText ? `<div class="todo done"><span>${doneText}</span><b>0</b></div>` : "";
+  const todos = [
+    todo("/admin/reviews", "Assignments waiting for review", k.waiting, "No assignments waiting"),
+    todo("/admin/courses", "Draft courses not yet published", k.drafts, ""),
+    ctx.session.user.role === "admin" && ws && ws.n ? `<a class="todo" href="/admin/workshop"><span>Workshop registrations${ws.n7 ? `, ${num(ws.n7)} this week` : ""}</span><b>${num(ws.n)}</b></a>` : "",
+    ctx.session.user.role === "admin" ? todo("/admin/emails", "Emails that failed in the last 7 days", k.mailfail, "") : "",
+  ].join("");
+  const payLine = { off: "Payments are not set up yet", test: "Payments are in TEST mode (no real money)", live: "Payments are LIVE" }[payMode(env)];
+  const body = wrap(`<div class="row sb" style="align-items:flex-end"><div><h1 style="font-size:1.9rem">Good to see you, ${hello}</h1><p class="muted" style="margin-top:4px">Here is how the academy is doing. ${payLine}.</p></div><div class="row"><a class="btn sec" href="/admin/events/new">New event</a><a class="btn" href="/admin/courses/new">Create a course</a></div></div>
+<div class="kpis">${kpi("Learners", num(k.learners), k.new7 ? `+${num(k.new7)} this week` : "")}${kpi("Active in the last 7 days", num(k.active7), "")}${ctx.session.user.role === "admin" ? kpi("Revenue this month", "&#8358;" + num(Math.round(k.rev_kobo / 100)), k.rev_n ? `${num(k.rev_n)} paid order${k.rev_n === 1 ? "" : "s"}` : "") : kpi("Reviews waiting", num(k.waiting), "")}${kpi("Certificates issued", num(k.certs), k.certs7 ? `+${num(k.certs7)} this week` : "")}</div>
+<div class="panels"><div class="panel" style="flex:2 1 420px"><h2>New enrolments per week</h2><div class="bars" role="img" aria-label="Enrolments per week for the last 8 weeks: ${wk.join(", ")}">${wk.map((n) => `<div>${n}<i style="height:${Math.round((n / max) * 140)}px"></i></div>`).join("")}</div><div class="barlabels">${wk.map((_, i) => `<span>${i === 7 ? "This wk" : `${7 - i}w ago`}</span>`).join("")}</div></div>
+<div class="panel" style="flex:1 1 300px"><h2>Needs you</h2>${todos || '<p class="muted small">Nothing waiting. Nice.</p>'}</div></div>
+<div class="panels"><div class="panel" style="flex:2 1 520px;overflow-x:auto"><div class="row sb" style="margin-bottom:8px"><h2 style="margin:0">Courses</h2><a class="small" href="/admin/courses">All courses</a></div><table><tr><th>Course</th><th>Status</th><th>Price</th><th>Learners</th><th>Avg progress</th><th>Certificates</th></tr>${courses.map((c) => { const pct = c.learners && c.lessons ? Math.round((c.done / (c.learners * c.lessons)) * 100) : 0; return `<tr><td><a href="/admin/courses/${c.id}"><b>${esc(c.title)}</b></a></td><td><span class="pill ${c.status === "published" ? "free" : ""}">${c.status}</span></td><td>${ngn(c.price_ngn)}</td><td>${num(c.learners)}</td><td>${c.learners ? pct + "%" : "&ndash;"}</td><td>${num(c.certs)}</td></tr>`; }).join("") || '<tr><td colspan="6" class="muted">No courses yet.</td></tr>'}</table></div>
+<div class="panel" style="flex:1 1 300px"><div class="row sb" style="margin-bottom:8px"><h2 style="margin:0">Upcoming events</h2><a class="small" href="/admin/events">Calendar</a></div>${ev.map((e) => { const d = wat(e.starts_at); return `<a class="upc" href="/admin/events/${e.id}"><span class="d"><b>${d.getUTCDate()}</b><span>${MON[d.getUTCMonth()]}</span></span><span><b>${esc(e.title)}</b><br><span class="small muted">${esc(e.type)} &middot; ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} WAT &middot; ${num(e.regs)}${e.capacity ? ` of ${num(e.capacity)}` : ""} registered</span></span></a>`; }).join("") || `<p class="muted small">No upcoming events. <a href="/admin/events/new">Add one</a>.</p>`}</div></div>`);
+  return render({ ...ctx, title: "Dashboard | Academy admin", robots: "noindex", body });
 }
 
 async function coursesList(env, ctx) {
@@ -117,6 +157,7 @@ const ADMIN_ONLY_GET = [/^\/admin\/students$/, /^\/admin\/orders$/, /^\/admin\/w
 export async function handleAdmin(request, env, ctx, url, path, f) {
   const role = ctx.session.user.role;
   if (role !== "admin" && role !== "instructor") return notFound(ctx);
+  try { ctx.adminInfo = { reviews: (await env.DB.prepare("SELECT COUNT(*) AS n FROM submissions WHERE status = 'submitted'").first())?.n || 0 }; } catch { ctx.adminInfo = {}; }
   const m = request.method;
   const nav = (p) => subnav(p, role);
   if (role !== "admin" && (m === "POST" ? ADMIN_ONLY_POST.has(path) : ADMIN_ONLY_GET.some((re) => re.test(path)))) return notFound(ctx);
