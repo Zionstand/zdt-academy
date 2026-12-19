@@ -53,3 +53,7 @@ If both are set, Cloudflare Email Service is used.
 The five "AI Literacy" emails above. Dates and the course live in `plan()` in `src/nudges.js` and can be changed from `wrangler.jsonc` vars without code: `NUDGE_COURSE_SLUG`, `NUDGE_FINISH_BY` (Lagos date, default 2027-01-24), `NUDGE_REMIND_FROM` (default 2027-01-20), `NUDGE_FREE_UNTIL` (copy only), `NUDGE_NEXT_SLUG` (default ai-for-everyday-work; until it is published the completion email links to /courses).
 
 Learners who finish by the finish-by date get `/rewards/starter-guide`, which serves `rewards/ai-starter-guide.pdf` from the R2 bucket to them and to staff only. Upload the PDF on **Admin > Progress > Completion funnel**. That page also shows start rate, day 3 survival, finish rate, lesson-by-lesson drop-off, weekly cohorts and how many learners came back within 48 hours of each nudge.
+
+## Daily limit (Resend free plan)
+
+`MAIL_DAILY_CAP` (default "100" in wrangler.jsonc) is the provider's daily limit per UTC day. Cron reminders and Admin > Emails messages only use what is left after `MAIL_DAILY_RESERVE` (default "30"), which stays free for sign-ups, receipts, password resets and workshop registrations. Cron sends the finish-by email first, to learners closest to finishing; anything that does not fit waits for the next morning. Admin > Emails shows today's count. On a paid plan with no daily limit, set `MAIL_DAILY_CAP` to "0".
