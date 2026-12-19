@@ -26,46 +26,95 @@ export const fileUrl = (f) => `/files/${f.id}/${urlName(f.name)}`;
 export const humanSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : b >= 1024 ? Math.round(b / 1024) + " KB" : b + " B");
 const label = (f) => esc(f.title || f.name);
 const typeTag = (f) => (ext(f.name) || "file").toUpperCase();
+// Only same-site paths: "/admin/..." yes, "//evil.example" or "https://..." no.
+const safeBack = (v) => { const b = String(v || ""); return /^\/(?![\/\\])[^\s]*$/.test(b) ? b : "/admin/courses"; };
+// First bytes of each allowed image and PDF, so a renamed file of another type is refused.
+// Text types (csv, txt, md) have no signature and are served as plain text with nosniff.
+const ZIP = [[0x50, 0x4b, 0x03, 0x04], [0x50, 0x4b, 0x05, 0x06]], OLE = [[0xd0, 0xcf, 0x11, 0xe0]];
+const MAGIC = {
+  png: [[0x89, 0x50, 0x4e, 0x47]], jpg: [[0xff, 0xd8, 0xff]], jpeg: [[0xff, 0xd8, 0xff]], gif: [[0x47, 0x49, 0x46, 0x38]], webp: [[0x52, 0x49, 0x46, 0x46]],
+  pdf: [[0x25, 0x50, 0x44, 0x46, 0x2d]], zip: ZIP, docx: ZIP, xlsx: ZIP, pptx: ZIP, doc: OLE, xls: OLE, ppt: OLE,
+  mp3: [[0x49, 0x44, 0x33], [0xff, 0xfb], [0xff, 0xf3], [0xff, 0xf2], [0xff, 0xfa], [0xff, 0xe3]],
+};
+async function magicOk(file, e) {
+  const sigs = MAGIC[e];
+  if (!sigs) return true;
+  const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  if (e === "webp" && String.fromCharCode(...head.slice(8, 12)) !== "WEBP") return false;
+  return sigs.some((sig) => sig.every((b, i) => head[i] === b));
+}
+
+// "bytes=0-1023", "bytes=500-" or "bytes=-200" against a known size. Null = serve the whole file.
+function parseRange(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(header || "").trim());
+  if (!m || !size || (m[1] === "" && m[2] === "")) return null;
+  let start, end;
+  if (m[1] === "") { const n = Math.min(Number(m[2]), size); start = size - n; end = size - 1; }
+  else { start = Number(m[1]); end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1); }
+  if (start > end || start >= size) return { bad: true };
+  return { offset: start, length: end - start + 1 };
+}
+
+// Remove the R2 objects of every file under a course, module or lesson. Call before the D1 delete,
+// because the cascade removes the files rows and with them the keys.
+export async function purgeFiles(env, where, id) {
+  if (!storageReady(env)) return;
+  const sql = { course: "SELECT r2_key FROM files WHERE course_id = ?", lesson: "SELECT r2_key FROM files WHERE lesson_id = ?", module: "SELECT f.r2_key FROM files f JOIN lessons l ON l.id = f.lesson_id WHERE l.module_id = ?" }[where];
+  const { results } = await env.DB.prepare(sql).bind(id).all();
+  for (let i = 0; i < results.length; i += 1000) await env.FILES.delete(results.slice(i, i + 1000).map((r) => r.r2_key));
+}
 
 // ---------- serving ----------
-export async function serveFile(env, ctx, id) {
+export async function serveFile(env, ctx, id, request = null) {
   if (!storageReady(env)) return new Response("Not found", { status: 404 });
   const f = await env.DB.prepare("SELECT f.*, c.status AS course_status FROM files f LEFT JOIN courses c ON c.id = f.course_id WHERE f.id = ?").bind(id).first();
   if (!f) return new Response("Not found", { status: 404 });
   const staff = ctx.session && (ctx.session.user.role === "admin" || ctx.session.user.role === "instructor");
+  // Files of a draft course are for staff only, whatever their kind, until the course is published.
+  if (!staff && f.course_id && f.course_status !== "published") return new Response("Not found", { status: 404 });
   const open = f.kind !== "download" || f.visibility === "public";
   if (!open && !staff) {
     if (!ctx.session) return redirect(`/login?next=${encodeURIComponent(ctx.path)}`);
     if (!f.course_id || f.course_status !== "published" || !(await enrolled(env, ctx.session, f.course_id))) return new Response("This file is for learners on the course.", { status: 403, headers: { "content-type": "text/plain" } });
   }
-  const obj = await env.FILES.get(f.r2_key);
+  // Range requests (audio seeking on iOS Safari, resumed downloads) get 206 with just the asked-for bytes.
+  const size = Number(f.size) || 0;
+  const range = request ? parseRange(request.headers.get("range"), size) : null;
+  if (range && range.bad) return new Response("Range not satisfiable", { status: 416, headers: { "content-range": `bytes */${size}`, "x-content-type-options": "nosniff" } });
+  const obj = await env.FILES.get(f.r2_key, range ? { range: { offset: range.offset, length: range.length } } : undefined);
   if (!obj) return new Response("Not found", { status: 404 });
   if (f.kind === "download" && !staff) ctx.wait(env.DB.prepare("UPDATE files SET downloads = downloads + 1 WHERE id = ?").bind(f.id).run().catch(() => {}));
-  const inline = f.kind !== "download" || f.content_type === "application/pdf" || f.content_type.startsWith("image/");
+  const pdf = f.content_type === "application/pdf", audio = f.content_type.startsWith("audio/");
+  const inline = f.kind !== "download" || pdf || audio || f.content_type.startsWith("image/");
   const h = new Headers({
     "content-type": f.content_type,
-    "content-length": String(f.size || obj.size),
+    "content-length": String(range ? range.length : size || obj.size),
+    "accept-ranges": "bytes",
     "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${urlName(f.name)}`,
     "x-content-type-options": "nosniff",
-    "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
     "cache-control": open ? "public, max-age=31536000, immutable" : "private, no-store",
   });
-  return new Response(obj.body, { headers: h });
+  // A CSP sandbox stops Chrome and Edge from opening their built-in PDF viewer, so PDFs (checked by their first bytes
+  // at upload) go without it. Everything else keeps the locked-down policy.
+  if (!pdf) h.set("content-security-policy", "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox");
+  if (range) h.set("content-range", `bytes ${range.offset}-${range.offset + range.length - 1}/${size}`);
+  return new Response(request && request.method === "HEAD" ? null : obj.body, { status: range ? 206 : 200, headers: h });
 }
 
 // ---------- uploads (staff) ----------
 // form fields: file, kind (image|download|cover), course_id, lesson_id?, visibility?, title?, back?
 export async function upload(request, env, ctx, f) {
   const wantsJson = (request.headers.get("accept") || "").includes("application/json");
-  const back = String(f.get("back") || "/admin/courses");
+  const back = safeBack(f.get("back"));
   const fail = (msg) => (wantsJson ? jsonResponse({ error: msg }, 400) : redirect(`${back}${back.includes("?") ? "&" : "?"}err=${encodeURIComponent(msg)}`));
-  if (!storageReady(env)) return fail("File storage is not connected yet. Create the R2 bucket zionstand-academy-files (see apps/academy/FILES.md).");
+  if (!storageReady(env)) return fail("File storage is not connected yet. Create the R2 bucket zionstand-academy-files (see FILES.md).");
   const file = f.get("file");
   if (!file || typeof file === "string" || !file.size) return fail("Choose a file first.");
   if (file.size > MAX_BYTES) return fail(`That file is ${humanSize(file.size)}. The limit is 50 MB. Put videos on YouTube instead.`);
   const kind = ["image", "download", "cover"].includes(f.get("kind")) ? f.get("kind") : "download";
   const e = ext(file.name), allowed = kind === "download" ? DOC : IMAGE;
   if (!allowed[e]) return fail(kind === "download" ? "That file type is not allowed. Use PDF, Word, Excel, PowerPoint, CSV, text, ZIP, MP3 or an image." : "Images must be PNG, JPG, GIF or WebP.");
+  if (!(await magicOk(file, e))) return fail(`That file does not look like a real .${e} file. Export it again and retry.`);
   const courseId = int(f.get("course_id")), lessonId = int(f.get("lesson_id")) || null;
   const course = await env.DB.prepare("SELECT id FROM courses WHERE id = ?").bind(courseId).first();
   if (!course) return fail("Course not found.");
@@ -85,7 +134,7 @@ export async function upload(request, env, ctx, f) {
 }
 
 export async function update(env, ctx, f) {
-  const id = int(f.get("id")), back = String(f.get("back") || "/admin/courses");
+  const id = int(f.get("id")), back = safeBack(f.get("back"));
   const row = await env.DB.prepare("SELECT * FROM files WHERE id = ?").bind(id).first();
   if (!row) return redirect(`${back}?err=${encodeURIComponent("File not found.")}`);
   if (f.get("action") === "delete") {
@@ -101,7 +150,7 @@ export async function update(env, ctx, f) {
 }
 
 // ---------- admin panels ----------
-const notReady = `<div class="flash err" role="status">File storage is not connected yet, so uploads are off. Everything else works as before. Setup: apps/academy/FILES.md.</div>`;
+const notReady = `<div class="flash err" role="status">File storage is not connected yet, so uploads are off. Everything else works as before. Setup: FILES.md.</div>`;
 
 function fileRows(session, rows, back) {
   if (!rows.length) return `<p class="muted small">No files yet.</p>`;
@@ -122,7 +171,7 @@ export async function lessonFilesPanel(env, ctx, lesson) {
   const { results } = await env.DB.prepare("SELECT * FROM files WHERE lesson_id = ? AND kind = 'download' ORDER BY position, id").bind(lesson.id).all();
   const { results: imgs } = await env.DB.prepare("SELECT * FROM files WHERE lesson_id = ? AND kind = 'image' ORDER BY id DESC LIMIT 24").bind(lesson.id).all();
   return `<h2 style="margin:36px 0 6px">Downloads for this lesson</h2><p class="muted small">Learners see these in a Downloads box under the lesson.</p>${uploadForm(ctx.session, { courseId: lesson.course_id, lessonId: lesson.id, back, what: "a download" })}${fileRows(ctx.session, results, back)}
-${imgs.length ? `<h3 style="margin:28px 0 10px">Images uploaded to this lesson</h3><div class="row" style="gap:12px">${imgs.map((x) => `<div style="width:150px"><img src="${fileUrl(x)}" alt="" style="width:150px;height:90px;object-fit:cover;border-radius:8px;border:1px solid #e6e0d6"><div class="small muted" style="word-break:break-all">${esc(x.name)}</div><form method="post" action="/admin/files/update" data-confirm="Delete this image? Remove it from the lesson text too.">${csrf(ctx.session)}<input type="hidden" name="id" value="${x.id}"><input type="hidden" name="back" value="${back}"><input type="hidden" name="action" value="delete"><button class="btn bad sm" type="submit" style="margin-top:4px">Delete</button></form></div>`).join("")}</div>` : ""}`;
+${imgs.length ? `<h3 style="margin:28px 0 10px">Images uploaded to this lesson</h3><div class="row" style="gap:12px">${imgs.map((x) => `<div style="width:150px"><img src="${fileUrl(x)}" alt="" style="width:150px;height:90px;object-fit:cover;border-radius:0;border:1px solid #d8d3c8"><div class="small muted" style="word-break:break-all">${esc(x.name)}</div><form method="post" action="/admin/files/update" data-confirm="Delete this image? Remove it from the lesson text too.">${csrf(ctx.session)}<input type="hidden" name="id" value="${x.id}"><input type="hidden" name="back" value="${back}"><input type="hidden" name="action" value="delete"><button class="btn bad sm" type="submit" style="margin-top:4px">Delete</button></form></div>`).join("")}</div>` : ""}`;
 }
 
 export async function courseFilesPanel(env, ctx, course) {

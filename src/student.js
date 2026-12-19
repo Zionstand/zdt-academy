@@ -3,13 +3,17 @@ import { esc, redirect } from "../shared/html.js";
 import * as A from "../shared/auth.js";
 import { renderMarkdown } from "../shared/markdown.js";
 import { render, csrf, videoEmbed, ngn, nonce } from "./ui.js";
-import { payCta, payFormHosts } from "./pay.js";
+import { payCta, payFormHosts, payEnabled } from "./pay.js";
 import { certificateFor } from "./learning.js";
 import { linkedinButtons } from "./linkedin.js";
 import { sendTemplate, siteUrl, later, mailMode } from "./mail.js";
+import { isPlanCourse, sendPlanWelcome, afterLessonDone, guideEarned } from "./nudges.js";
 import { checkBadges, badgeNote, dashboardShelf } from "./badges.js";
 import { activityCard } from "./activities.js";
 import { lessonDownloads, courseResources } from "./files.js";
+import { coverArt } from "./design/components.js";
+import { trackCode, CHECK, LOCK } from "./design/art.js";
+import { LAUNCH, trackFor, daysLeft } from "./catalog.js";
 
 const isStaff = (s) => !!s && (s.user.role === "admin" || s.user.role === "instructor");
 const safeNext = (n) => (typeof n === "string" && /^\/[^/\\]/.test(n) ? n : "/dashboard");
@@ -29,7 +33,7 @@ export async function enrolled(env, session, courseId) {
   return !!(await env.DB.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ?").bind(session.user.id, courseId).first());
 }
 
-const courseCover = (c) => `<div class="cover">${c.cover ? `<img src="${esc(c.cover)}" alt="" loading="lazy" width="640" height="360">` : esc(c.title)}</div>`;
+const courseCover = (c) => `<div class="cover">${coverArt(c)}</div>`;
 
 // ---------- course ----------
 export async function coursePage(env, ctx, slug) {
@@ -45,18 +49,37 @@ export async function coursePage(env, ctx, slug) {
   const all = curr.flatMap((m) => m.lessons);
   const next = all.find((l) => !done.has(l.id)) || all[0];
   let cta;
-  if (has && next) cta = `<a class="btn" href="/learn/${esc(c.slug)}/${next.id}">${done.size ? "Continue learning" : "Start course"}</a>`;
+  if (has && next) cta = `<a class="btn block" href="/learn/${esc(c.slug)}/${next.id}">${done.size ? "Continue learning" : "Start course"}</a>`;
   else if (c.price_ngn > 0) cta = payCta(env, ctx, c);
-  else if (!ctx.session) cta = `<a class="btn" href="/signup?next=${encodeURIComponent("/courses/" + c.slug)}">Sign up to start, free</a><p class="small muted" style="margin-top:8px">Already have an account? <a href="/login?next=${encodeURIComponent("/courses/" + c.slug)}">Log in</a></p>`;
-  else cta = `<form method="post" action="/courses/${esc(c.slug)}/enroll">${csrf(ctx.session)}<button class="btn" type="submit">Start course, free</button></form>`;
-  const syll = curr.map((m) => `<div style="margin-bottom:18px"><h3 style="font-size:1.05rem">${esc(m.title)}</h3><ul style="list-style:none;padding:0;margin-top:8px">${m.lessons.map((l) => `<li style="padding:8px 0;border-bottom:1px solid #eee8dc" class="row sb"><span>${done.has(l.id) ? "&#10003; " : ""}${has || l.free_preview ? `<a href="/learn/${esc(c.slug)}/${l.id}" style="text-decoration:none;color:inherit">${esc(l.title)}</a>` : esc(l.title)}</span><span class="small muted">${l.free_preview && !has ? "Free preview" : l.duration_min ? l.duration_min + " min" : ""}${!has && !l.free_preview ? " &#128274;" : ""}</span></li>`).join("")}${m.checkpoint ? `<li style="padding:8px 0;border-bottom:1px solid #eee8dc" class="row sb"><span>${has ? `<a href="/learn/${esc(c.slug)}/m/${m.id}" style="text-decoration:none;color:inherit">Checkpoint: quiz and assignment</a>` : "Checkpoint: quiz and assignment"}</span><span class="small muted">${!has ? " &#128274;" : ""}</span></li>` : ""}</ul></div>`).join("");
+  else if (!ctx.session) cta = `<a class="btn block" href="/signup?next=${encodeURIComponent("/courses/" + c.slug)}">Sign up to start, free</a><p class="rail-x small muted">Already have an account? <a href="/login?next=${encodeURIComponent("/courses/" + c.slug)}">Log in</a></p>`;
+  else cta = `<form method="post" action="/courses/${esc(c.slug)}/enroll">${csrf(ctx.session)}<button class="btn block" type="submit">Start course, free</button></form>`;
+  const two = (n) => String(n).padStart(2, "0");
+  const t = trackFor(c.slug);
+  const mins = all.reduce((s, l) => s + (Number(l.duration_min) || 0), 0);
+  const syll = curr.map((m, mi) => {
+    const mm = m.lessons.reduce((s, l) => s + (Number(l.duration_min) || 0), 0);
+    const rows = m.lessons.map((l, li) => {
+      const open = has || l.free_preview;
+      const title = open ? `<a href="/learn/${esc(c.slug)}/${l.id}">${esc(l.title)}</a>` : `<span>${esc(l.title)}</span>`;
+      const tag = done.has(l.id) ? `<span class="ls-done" title="Completed">${CHECK}<span class="vh">Completed</span></span>` : l.free_preview && !has ? `<span class="tag tag--prev">Preview</span>` : !has ? `<span class="ls-lock" title="Enrol to unlock">${LOCK}<span class="vh">Locked</span></span>` : "";
+      return `<li class="ls${done.has(l.id) ? " is-done" : ""}"><span class="micro ls-n">${two(mi + 1)}.${two(li + 1)}</span><span class="ls-t">${title}</span>${tag}<span class="micro ls-d">${l.duration_min ? l.duration_min + " min" : ""}</span></li>`;
+    }).join("");
+    const cp = m.checkpoint ? `<li class="ls ls--cp"><span class="micro ls-n">${two(mi + 1)}.CP</span><span class="ls-t">${has ? `<a href="/learn/${esc(c.slug)}/m/${m.id}">Checkpoint: quiz and assignment</a>` : "<span>Checkpoint: quiz and assignment</span>"}</span>${!has ? `<span class="ls-lock">${LOCK}<span class="vh">Locked</span></span>` : ""}<span class="micro ls-d">Checkpoint</span></li>` : "";
+    return `<li class="mod" data-reveal><header class="mod-h"><span class="micro">Module ${two(mi + 1)}</span><h3>${esc(m.title)}</h3><span class="micro">${m.lessons.length} lesson${m.lessons.length === 1 ? "" : "s"}${mm ? ` &middot; ${mm} min` : ""}</span></header><ol class="lessons">${rows}${cp}</ol></li>`;
+  }).join("");
   const pct = all.length ? Math.round((done.size / all.length) * 100) : 0;
   const cert = has && ctx.session ? await certificateFor(env, ctx.session.user, c) : null;
-  if (cert) cta = `<a class="btn" href="/certificates/${esc(cert.code)}">View your certificate</a><p style="margin-top:10px">${linkedinButtons(env, { ...cert, course_title: c.title }, { compact: true })}</p><p style="margin-top:10px"><a class="small" href="/learn/${esc(c.slug)}/${(all[0] || {}).id}">Review the lessons</a></p>`;
-  const body = `<section class="hero"><div class="wrap"><span class="eyebrow" style="color:var(--red-hi)">${esc(c.level)}${c.status !== "published" ? " &middot; DRAFT (staff only)" : ""}</span><h1>${esc(c.title)}</h1><p>${esc(c.summary)}</p></div></section>
-<section class="section"><div class="wrap split"><div><div class="prose">${renderMarkdown(c.description_md)}</div><h2 style="margin:36px 0 12px">Curriculum</h2>${syll || '<p class="muted">Lessons are being added.</p>'}${await courseResources(env, c.id, has)}</div>
-<aside class="card" style="position:sticky;top:84px">${courseCover(c)}${has && all.length ? `<div class="bar" style="margin-bottom:6px"><i style="width:${pct}%"></i></div><p class="small muted" style="margin-bottom:14px">${pct}% complete</p>` : ""}${cta}<p class="small muted" style="margin-top:14px">${all.length} lesson${all.length === 1 ? "" : "s"} &middot; ${esc(c.level)}</p></aside></div></section>`;
-  return render({ ...ctx, title: `${c.title} | Zionstand Academy`, desc: c.summary, body, robots: c.status === "published" ? "" : "noindex", formHosts: payFormHosts(env) });
+  if (cert) cta = `<a class="btn block" href="/certificates/${esc(cert.code)}">View your certificate</a><div class="rail-li">${linkedinButtons(env, { ...cert, course_title: c.title }, { compact: true })}</div>${isPlanCourse(env, c.slug) && guideEarned(env, cert.issued_at) ? '<p class="rail-x"><a href="/rewards/starter-guide"><b>Download your free AI Starter Guide</b></a></p>' : ""}<p class="rail-x"><a href="/learn/${esc(c.slug)}/${(all[0] || {}).id}">Review the lessons</a></p>`;
+  const freeUntil = c.slug === LAUNCH.freeCourse && !(c.price_ngn > 0) && daysLeft(LAUNCH.freeUntil) >= 0;
+  const paid = c.price_ngn > 0;
+  const trust = [...(paid ? (payEnabled(env) ? ["Secure checkout by Paystack", "Card, bank transfer or USSD"] : ["Enrolment confirmed by our team"]) : ["No payment details needed"]), "Certificate with public verification", "Works on your phone, text and video"];
+  const tele = [["Lessons", two(all.length)], ...(mins ? [["Total time", `${mins} min`]] : []), ["Level", c.level || "All levels"], ["Tuition", paid ? ngn(c.price_ngn) : "Free"], ["Certificate", "Included"]];
+  const body = `<section class="ch ch--void cd-hero"><div class="stage-grid" aria-hidden="true"></div><div class="wrap cd-hero-in"><div class="cd-copy"><p class="micro crumbs"><a href="/courses">Catalogue</a><span>/</span>${t ? `<a href="/courses#track-${t.id}">${trackCode(t.id)} ${esc(t.title)}</a>` : "<span>Course</span>"}${c.status !== "published" ? `<span class="tag tag--draft">Draft, staff only</span>` : ""}</p><h1 class="t-display">${esc(c.title)}</h1><p class="lead">${esc(c.summary)}</p>${freeUntil ? `<p class="micro note">Free until ${esc(LAUNCH.freeUntilLabel)}</p>` : ""}</div><div class="cd-cover" data-reveal>${coverArt(c)}</div></div>
+<div class="wrap"><dl class="tele-strip">${tele.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></div></section>
+<div class="ch ch--paper cd"><div class="wrap cd-grid"><div class="cd-main">${c.description_md ? `<section aria-labelledby="about-h"><p class="micro cd-k">About this course</p><h2 id="about-h" class="vh">About this course</h2><div class="prose">${renderMarkdown(c.description_md)}</div></section>` : ""}
+<section class="cd-syll" aria-labelledby="curr-h"><header class="cd-syll-h"><p class="micro cd-k">Curriculum</p><h2 id="curr-h">The syllabus</h2><p class="micro">${curr.length} module${curr.length === 1 ? "" : "s"} &middot; ${all.length} lesson${all.length === 1 ? "" : "s"}${mins ? ` &middot; ${mins} min` : ""}</p></header>${syll ? `<ol class="mods">${syll}</ol>` : '<p class="muted">Lessons are being added.</p>'}</section>${await courseResources(env, c.id, has)}</div>
+<aside class="rail" aria-label="Enrolment"><div class="rail-in">${has && all.length ? `<div class="rail-prog"><p class="micro">Your progress <b>${pct}%</b></p><div class="bar"><i style="width:${pct}%"></i></div></div>` : !paid ? `<p class="rail-price">Free</p>` : ""}${cta}<ul class="trust">${trust.map((x) => `<li>${CHECK}<span>${x}</span></li>`).join("")}</ul>${paid ? `<p class="rail-legal">Before you pay, read our <a href="/refunds">refund policy</a> and <a href="/terms">terms</a>.</p>` : ""}</div></aside></div></div>`;
+  return render({ ...ctx, bodyClass: "pg-course", title: `${c.title} | Zionstand Academy`, desc: c.summary, body, robots: c.status === "published" ? "" : "noindex", formHosts: payFormHosts(env) });
 }
 
 export async function enroll(env, ctx, slug) {
@@ -65,7 +88,8 @@ export async function enroll(env, ctx, slug) {
   if (c.price_ngn > 0) return redirect(`/courses/${slug}`);
   const ins = await env.DB.prepare("INSERT OR IGNORE INTO enrollments (user_id, course_id, source) VALUES (?, ?, 'free')").bind(ctx.session.user.id, c.id).run();
   const first = await env.DB.prepare("SELECT id FROM lessons WHERE course_id = ? ORDER BY (SELECT position FROM modules m WHERE m.id = lessons.module_id), position, id LIMIT 1").bind(c.id).first();
-  if (ins.meta?.changes) await later(ctx, sendTemplate(env, "enrolled", ctx.session.user, { course: c.title, link: `${siteUrl(env)}${first ? `/learn/${slug}/${first.id}` : `/courses/${slug}`}` }, { dedupe: `enrolled:${ctx.session.user.id}:${c.id}` }));
+  if (ins.meta?.changes && isPlanCourse(env, slug)) await later(ctx, sendPlanWelcome(env, ctx.session.user, { id: c.id, title: c.title, slug }));
+  else if (ins.meta?.changes) await later(ctx, sendTemplate(env, "enrolled", ctx.session.user, { course: c.title, link: `${siteUrl(env)}${first ? `/learn/${slug}/${first.id}` : `/courses/${slug}`}` }, { dedupe: `enrolled:${ctx.session.user.id}:${c.id}` }));
   return redirect(first ? `/learn/${slug}/${first.id}` : `/courses/${slug}`);
 }
 
@@ -96,7 +120,7 @@ export async function lessonPage(env, ctx, slug, lessonId) {
   const complete = has && ctx.session
     ? `<form method="post" action="/learn/${esc(slug)}/${lesson.id}/complete" style="display:inline">${csrf(ctx.session)}<button class="btn ${isDone ? "sec" : ""}" type="submit">${isDone ? "Completed. Undo" : "Mark complete"}</button></form>`
     : `<a class="btn" href="/courses/${esc(slug)}">Enrol to track progress</a>`;
-  const body = `<section class="section"><div class="wrap"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><div class="lesson-layout" style="margin-top:14px"><nav class="syll" aria-label="Course lessons"><details open class="syll-d"><summary>Course lessons</summary>${side}</details></nav><article><h1 style="font-size:clamp(1.6rem,3.4vw,2.4rem);margin-bottom:18px">${esc(lesson.title)}</h1>${videoEmbed(lesson.video_url)}${mod && mod.lessons[0]?.id === lesson.id ? activityCard(slug, curr.indexOf(mod) + 1) : ""}<div class="prose">${renderMarkdown(lesson.body_md)}</div>${await lessonDownloads(env, lesson.id, has)}<div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #e6e0d6"><div>${prev && (has || prev.free_preview) ? `<a class="btn sec sm" href="/learn/${esc(slug)}/${prev.id}">&larr; Previous</a>` : ""}</div><div class="row">${complete}${toCheckpoint ? `<a class="btn sm" href="/learn/${esc(slug)}/m/${mod.id}">Module checkpoint &rarr;</a>` : next && (has || next.free_preview) ? `<a class="btn sm" href="/learn/${esc(slug)}/${next.id}">Next &rarr;</a>` : ""}</div></div></article></div></div></section>`;
+  const body = `<section class="section"><div class="wrap"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><div class="lesson-layout" style="margin-top:14px"><nav class="syll" aria-label="Course lessons"><details open class="syll-d"><summary>Course lessons</summary>${side}</details></nav><article><h1 style="font-size:clamp(1.6rem,3.4vw,2.4rem);margin-bottom:18px">${esc(lesson.title)}</h1>${videoEmbed(lesson.video_url)}${mod && mod.lessons[0]?.id === lesson.id ? activityCard(slug, curr.indexOf(mod) + 1) : ""}<div class="prose lesson-prose">${renderMarkdown(lesson.body_md)}</div>${await lessonDownloads(env, lesson.id, has)}<div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #d8d3c8"><div>${prev && (has || prev.free_preview) ? `<a class="btn sec sm" href="/learn/${esc(slug)}/${prev.id}">&larr; Previous</a>` : ""}</div><div class="row">${complete}${toCheckpoint ? `<a class="btn sm" href="/learn/${esc(slug)}/m/${mod.id}">Module checkpoint &rarr;</a>` : next && (has || next.free_preview) ? `<a class="btn sm" href="/learn/${esc(slug)}/${next.id}">Next &rarr;</a>` : ""}</div></div></article></div></div></section>`;
   return render({ ...ctx, title: `${lesson.title} | ${c.title}`, body, desc: c.summary });
 }
 
@@ -107,6 +131,10 @@ export async function toggleComplete(env, ctx, slug, lessonId) {
   if (done) await env.DB.prepare("DELETE FROM progress WHERE user_id = ? AND lesson_id = ?").bind(ctx.session.user.id, l.id).run();
   else await env.DB.prepare("INSERT OR IGNORE INTO progress (user_id, lesson_id) VALUES (?, ?)").bind(ctx.session.user.id, l.id).run();
   if (!done) {
+    await later(ctx, afterLessonDone(env, ctx.session.user, l.course_id, slug).catch((e) => console.error("midway email", e?.message)));
+    // Issue the certificate now if this was the last thing left, so issued_at is the day the course was finished.
+    const course = await env.DB.prepare("SELECT id, slug, title FROM courses WHERE id = ?").bind(l.course_id).first();
+    if (course) await certificateFor(env, ctx.session.user, course);
     const note = badgeNote(await checkBadges(env, ctx.session.user));
     const q = note ? `?ok=${encodeURIComponent(note)}` : "";
     const { results } = await env.DB.prepare("SELECT l2.id FROM lessons l2 WHERE l2.course_id = ? ORDER BY (SELECT position FROM modules m WHERE m.id = l2.module_id), l2.position, l2.id").bind(l.course_id).all();
@@ -155,14 +183,15 @@ export async function loginPost(request, env, ctx) {
 }
 
 export function signupPage(ctx, { next = "", msg = "", v = {}, status = 200 } = {}) {
-  return render({ ...ctx, status, title: "Create your account | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Create your free account</h1><p class="muted small" style="margin-top:6px">Free courses are open to everyone.</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/signup"><input type="hidden" name="next" value="${esc(next)}"><label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" autocomplete="name" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required><label for="p">Password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><p style="margin-top:20px"><button class="btn" type="submit">Create account</button></p></form><p class="small muted" style="margin-top:16px">Already registered? <a href="/login${next ? "?next=" + encodeURIComponent(next) : ""}">Log in</a></p>`) });
+  return render({ ...ctx, status, title: "Create your account | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Create your free account</h1><p class="muted small" style="margin-top:6px">Free courses are open to everyone.</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/signup"><input type="hidden" name="next" value="${esc(next)}"><label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" autocomplete="name" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required><label for="ph">WhatsApp number <small class="muted">(optional, for class reminders)</small></label><input id="ph" type="tel" name="phone" value="${esc(v.phone || "")}" inputmode="tel" autocomplete="tel" placeholder="+234 803 000 0000" maxlength="30"><label for="p">Password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label class="check"><input type="checkbox" name="consent" value="1"${v.consent ? " checked" : ""} required> <span>I agree to the <a href="/terms" target="_blank" rel="noopener">terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy notice</a>, and to get emails about my courses. I can turn off reminders at any time in my account.</span></label><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><p style="margin-top:20px"><button class="btn" type="submit">Create account</button></p></form><p class="small muted" style="margin-top:16px">Already registered? <a href="/login${next ? "?next=" + encodeURIComponent(next) : ""}">Log in</a></p>`) });
 }
 
 export async function signupPost(request, env, ctx) {
   if (!A.originOk(request)) return new Response("Forbidden", { status: 403 });
   const f = await request.formData();
   const next = safeNext(f.get("next")), name = String(f.get("name") || "").trim().slice(0, 100), email = String(f.get("email") || "").trim().toLowerCase(), pw = String(f.get("password") || "");
-  const v = { name, email };
+  const phone = String(f.get("phone") || "").trim().replace(/\s+/g, " ").slice(0, 30), consent = f.get("consent") === "1";
+  const v = { name, email, phone, consent };
   if (f.get("website")) return redirect("/");
   const k = "su:" + A.clientIp(request);
   if (await A.rateLimited(env.DB, k, 6, 3600)) return signupPage(ctx, { next, v, msg: "Too many sign-ups from this network. Try again in an hour.", status: 429 });
@@ -170,13 +199,30 @@ export async function signupPost(request, env, ctx) {
   if (!A.emailOk(email)) return signupPage(ctx, { next, v, msg: "Enter a valid email address.", status: 400 });
   const prob = A.passwordProblem(pw);
   if (prob) return signupPage(ctx, { next, v, msg: prob, status: 400 });
+  if (phone && !/^\+?[0-9 ()-]{7,30}$/.test(phone)) return signupPage(ctx, { next, v, msg: "Enter a WhatsApp number with digits only, like +234 803 000 0000, or leave it empty.", status: 400 });
+  if (!consent) return signupPage(ctx, { next, v, msg: "Please tick the box to agree to the terms and privacy notice.", status: 400 });
   await A.recordFailure(env.DB, k);
   if (await env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first()) return signupPage(ctx, { next, v, msg: "That email already has an account. Try logging in.", status: 409 });
   const h = await A.hashPassword(pw, iters(env));
-  const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role) VALUES (?, ?, ?, ?, ?, 'student')").bind(email, name, h.hash, h.salt, h.iterations).run();
+  const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role, phone, consent_at) VALUES (?, ?, ?, ?, ?, 'student', ?, datetime('now'))").bind(email, name, h.hash, h.salt, h.iterations, phone).run();
   await audit(env, r.meta.last_row_id, "signup", email);
   await later(ctx, sendTemplate(env, "welcome", { id: r.meta.last_row_id, email, name }, { link: `${siteUrl(env)}/` }, { dedupe: `welcome:${r.meta.last_row_id}` }));
-  return redirect(next, 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id)) });
+  const cookie = { "set-cookie": A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id)) };
+  // Signed up from a free course page: enrol straight away and open Lesson 1. Paid courses never auto-enrol.
+  const m = /^\/courses\/([a-z0-9-]{1,120})\/?$/.exec(next);
+  if (m) {
+    try {
+      const c = await env.DB.prepare("SELECT price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(m[1]).first();
+      if (c && !(c.price_ngn > 0)) {
+        const res = await enroll(env, { ...ctx, session: { user: { id: r.meta.last_row_id, email, name, role: "student" } } }, m[1]);
+        const to = res.headers.get("location");
+        if (to && to.startsWith("/")) return redirect(to, 303, cookie);
+      }
+    } catch (e) {
+      console.error("signup auto-enrol failed", m[1], e && e.message); // the account exists: still sign them in
+    }
+  }
+  return redirect(next, 303, cookie);
 }
 
 export async function setupGet(env, ctx, url, reset) {
@@ -192,6 +238,10 @@ export async function setupPost(request, env, ctx, reset) {
   if (!A.originOk(request)) return new Response("Forbidden", { status: 403 });
   const f = await request.formData();
   const token = String(f.get("token") || ""), pw = String(f.get("password") || ""), pw2 = String(f.get("password2") || "");
+  // Setup and reset links are random, but cap guessing and form spam per connection anyway.
+  const k = `${reset ? "rs" : "setup"}:${A.clientIp(request)}`;
+  if (await A.rateLimited(env.DB, k, 20, 3600)) return render({ ...ctx, status: 429, title: "Too many attempts", body: box(`<h1 style="font-size:1.6rem">Too many attempts</h1><p class="muted" style="margin-top:8px">Please try again in an hour.</p>`) });
+  await A.recordFailure(env.DB, k);
   const row = await A.findSetupToken(env.DB, token);
   if (!row) return render({ ...ctx, status: 410, title: "Link expired", body: box(`<h1 style="font-size:1.6rem">This link has expired</h1>`) });
   const isReset = row.role.startsWith("reset:");
@@ -223,15 +273,20 @@ export async function setupPost(request, env, ctx, reset) {
 
 export async function accountPage(env, ctx, flash) {
   const u = await env.DB.prepare("SELECT email_opt_out FROM users WHERE id = ?").bind(ctx.session.user.id).first();
+  const nameForm = `<form method="post" action="/account/name" class="card" style="margin-top:18px">${csrf(ctx.session)}<h2 style="font-size:1.2rem">Your name</h2><p class="small muted" style="margin:6px 0 4px">This is the name printed on certificates you earn from now on. Certificates already issued keep the name they were issued with.</p><label for="nm">Full name</label><input id="nm" type="text" name="name" value="${esc(ctx.session.user.name || "")}" maxlength="100" autocomplete="name" required><p style="margin-top:12px"><button class="btn sec" type="submit">Save name</button></p></form>`;
   const prefs = `<form method="post" action="/account/emails" class="card" style="margin-top:18px">${csrf(ctx.session)}<h2 style="font-size:1.2rem">Emails</h2><p class="small muted" style="margin:6px 0 4px">We always send account emails, such as receipts, password resets and your certificate.</p><label style="display:flex;gap:10px;align-items:flex-start;font-weight:400"><input type="checkbox" name="reminders" value="1" ${u && u.email_opt_out ? "" : "checked"} style="width:auto;margin-top:5px"> <span>Send me lesson reminders and news about my courses</span></label><p style="margin-top:14px"><button class="btn sec" type="submit">Save email settings</button></p></form>`;
-  return render({ ...ctx, title: "Account | Zionstand Academy", robots: "noindex", flash, body: `<section class="section"><div class="wrap" style="max-width:520px"><h1 style="font-size:1.8rem">Account</h1><p class="muted">${esc(ctx.session.user.email)}</p>${prefs}<form method="post" action="/account" class="card" style="margin-top:18px"><h2 style="font-size:1.2rem">Change password</h2>${csrf(ctx.session)}<label for="c">Current password</label><input id="c" type="password" name="current" autocomplete="current-password" required><label for="n">New password (10 characters or more)</label><input id="n" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="n2">Repeat new password</label><input id="n2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:18px"><button class="btn" type="submit">Change password</button></p></form></div></section>` });
+  return render({ ...ctx, title: "Account | Zionstand Academy", robots: "noindex", flash, body: `<section class="section"><div class="wrap" style="max-width:520px"><h1 style="font-size:1.8rem">Account</h1><p class="muted">${esc(ctx.session.user.email)}</p>${nameForm}${prefs}<form method="post" action="/account" class="card" style="margin-top:18px"><h2 style="font-size:1.2rem">Change password</h2>${csrf(ctx.session)}<label for="c">Current password</label><input id="c" type="password" name="current" autocomplete="current-password" required><label for="n">New password (10 characters or more)</label><input id="n" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="n2">Repeat new password</label><input id="n2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:18px"><button class="btn" type="submit">Change password</button></p></form></div></section>` });
 }
 
 export async function accountPost(env, ctx, f, request) {
   const u = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(ctx.session.user.id).first();
   const pw = String(f.get("password") || "");
   const err = (m) => redirect(`/account?err=${encodeURIComponent(m)}`);
-  if (!(await A.verifyPassword(String(f.get("current") || ""), u))) return err("Current password is not right.");
+  // Password guesses from a stolen session are capped like logins.
+  const k = `acct:${u.id}`;
+  if (await A.rateLimited(env.DB, k, 6)) return err("Too many attempts. Wait 15 minutes and try again.");
+  if (!(await A.verifyPassword(String(f.get("current") || ""), u))) { await A.recordFailure(env.DB, k); return err("Current password is not right."); }
+  await A.clearFailures(env.DB, k);
   const prob = A.passwordProblem(pw);
   if (prob) return err(prob);
   if (pw !== String(f.get("password2") || "")) return err("The two new passwords do not match.");
@@ -239,6 +294,14 @@ export async function accountPost(env, ctx, f, request) {
   await env.DB.prepare("UPDATE users SET pw_hash=?, pw_salt=?, iterations=? WHERE id=?").bind(h.hash, h.salt, h.iterations, u.id).run();
   await env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").bind(u.id, await A.sha256(A.parseCookies(request)[A.COOKIE] || "")).run();
   return redirect("/account?ok=" + encodeURIComponent("Password changed. Other sessions were signed out."));
+}
+
+export async function namePost(env, ctx, f) {
+  const name = String(f.get("name") || "").replace(/[\u0000-\u001f\u007f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 100);
+  if (!name) return redirect("/account?err=" + encodeURIComponent("Enter your name."));
+  await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(name, ctx.session.user.id).run();
+  await audit(env, ctx.session.user.id, "name_changed", name);
+  return redirect("/account?ok=" + encodeURIComponent("Name saved. New certificates will use it."));
 }
 
 export async function emailPrefsPost(env, ctx, f) {

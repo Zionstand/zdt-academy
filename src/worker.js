@@ -15,35 +15,75 @@ import { activityPage } from "./activities.js";
 import * as W from "./workshop.js";
 import * as EV from "./events.js";
 import * as F from "./files.js";
+import * as N from "./nudges.js";
 import { render } from "./ui.js";
 import { esc } from "../shared/html.js";
 
 const ROBOTS = "User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /dashboard\nDisallow: /account\nDisallow: /learn/\nDisallow: /orders\nDisallow: /payment/\nSitemap: https://academy.zionstand.com/sitemap.xml\n";
-const forbidden = () => new Response("Forbidden", { status: 403, headers: { "content-type": "text/plain" } });
+// Plain-text answers carry the same basic safety headers as pages.
+const SAFE = { "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "strict-origin-when-cross-origin" };
+const text = (body, status = 200) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", ...SAFE } });
+const forbidden = () => text("Forbidden", 403);
 
-export default {
+// Flash messages ("Saved.", "Too many attempts") travel in a short-lived cookie, never in the URL, so nobody can
+// craft a link that shows their own text as an official banner. Handlers still redirect to "?ok=..." / "?err=...";
+// withFlash() moves that text into the cookie and strips it from the URL before the browser sees it.
+const FLASH = "__Host-flash";
+function readFlash(request) {
+  const raw = A.parseCookies(request)[FLASH];
+  if (!raw) return null;
+  try { const v = JSON.parse(decodeURIComponent(raw)); return v && (v.type === "ok" || v.type === "err") && typeof v.text === "string" ? { type: v.type, text: v.text.slice(0, 300) } : null; } catch { return null; }
+}
+function withFlash(request, res) {
+  if (!res || !res.headers) return res;
+  const hadFlash = !!A.parseCookies(request)[FLASH];
+  let cookie = "", newLoc = null;
+  const loc = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+  if (loc && loc.startsWith("/") && !loc.startsWith("//")) {
+    const u = new URL(loc, "https://x.invalid");
+    const ok = u.searchParams.get("ok"), err = u.searchParams.get("err");
+    if (ok || err) {
+      u.searchParams.delete("ok"); u.searchParams.delete("err");
+      newLoc = u.pathname + u.search + u.hash;
+      cookie = `${FLASH}=${encodeURIComponent(JSON.stringify({ type: ok ? "ok" : "err", text: String(ok || err).slice(0, 300) }))}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=60`;
+    }
+  }
+  // The page that showed the flash clears it, so a refresh does not show it again.
+  if (!cookie && hadFlash && request.method === "GET" && !loc) cookie = `${FLASH}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+  if (!cookie) return res;
+  const h = new Headers(res.headers);
+  if (newLoc) h.set("location", newLoc);
+  h.append("set-cookie", cookie);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
+
+const app = {
   async fetch(request, env, exec) {
-    if (!env.DB) return new Response("Academy is not configured.", { status: 503 });
+    return withFlash(request, await app.handle(request, env, exec));
+  },
+
+  async handle(request, env, exec) {
+    if (!env.DB) return text("Academy is not configured.", 503);
     const url = new URL(request.url);
     const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, "") : "/";
     const method = request.method;
     if (path === "/robots.txt") return new Response(ROBOTS, { headers: { "content-type": "text/plain", "cache-control": "public, max-age=3600" } });
     try {
       const session = await A.getSession(env.DB, request);
-      const flash = url.searchParams.get("ok") ? { type: "ok", text: url.searchParams.get("ok") } : url.searchParams.get("err") ? { type: "err", text: url.searchParams.get("err") } : null;
+      const flash = method === "GET" ? readFlash(request) : null;
       const ctx = { session, n: nonce(), path, flash, wait: (p) => exec?.waitUntil ? exec.waitUntil(p) : p };
       const needLogin = () => redirect(`/login?next=${encodeURIComponent(path + url.search)}`);
 
       if (method === "GET" || method === "HEAD") {
         if (path === "/") return LP.home(env, ctx);
-        if (path === "/courses") return LP.courses(env, ctx);
+        if (path === "/courses") return LP.courses(env, ctx, url);
         if (path === "/workshop") return W.workshopPage(env, ctx, url);
         if (path === "/workshop/calendar.ics") return W.workshopCalendar(env);
         if (path === "/events") return EV.eventsPage(env, ctx, url);
         if (path === "/sitemap.xml") return LP.sitemap(env, url.origin);
         if (isLegal(path)) return legalPage(ctx, path);
         const fm = path.match(/^\/files\/(\d+)\/[^/]+$/);
-        if (fm) return F.serveFile(env, ctx, Number(fm[1]));
+        if (fm) return F.serveFile(env, ctx, Number(fm[1]), request);
         if (path.startsWith("/activities/")) return activityPage(path.slice(12)) || S.notFound(ctx);
         let m;
         if ((m = path.match(/^\/courses\/([a-z0-9-]+)$/))) return S.coursePage(env, ctx, m[1]);
@@ -59,6 +99,7 @@ export default {
         if (path === "/reset") return S.setupGet(env, ctx, url, true);
         if (path === "/forgot") return session ? redirect("/account") : S.forgotPage(env, ctx);
         if (path === "/email/off") return emailOff(env, ctx, url, false);
+        if (path === "/rewards/starter-guide") return N.guideDownload(env, ctx);
         if (path === "/payment/callback") return P.callback(env, ctx, url);
         if (path === "/orders" && session) return P.myOrders(env, ctx);
         if (!session) return path === "/badges" || path === "/dashboard" || path === "/orders" || path === "/account" || path.startsWith("/admin") ? needLogin() : S.notFound(ctx);
@@ -75,7 +116,12 @@ export default {
         if (path === "/setup") return S.setupPost(request, env, ctx, false);
         if (path === "/reset") return S.setupPost(request, env, ctx, true);
         if (path === "/forgot") return S.forgotPost(request, env, ctx);
-        if (path === "/email/off") return emailOff(env, ctx, url, true); // one-click unsubscribe (RFC 8058): the token is the proof
+        if (path === "/email/off") { // one-click unsubscribe (RFC 8058): the token is the proof
+          const k = `off:${A.clientIp(request)}`;
+          if (await A.rateLimited(env.DB, k, 30, 3600)) return text("Too many requests. Please try again in an hour.", 429);
+          await A.recordFailure(env.DB, k);
+          return emailOff(env, ctx, url, true);
+        }
         if (path === "/workshop") return A.originOk(request) ? W.workshopPost(request, env, ctx, url) : forbidden(); // public form, same-origin only
         if (path === "/webhooks/paystack") return P.webhook(request, env); // signed by Paystack, no session or CSRF
         const evm = path.match(/^\/events\/([a-z0-9-]+)\/register$/);
@@ -93,6 +139,7 @@ export default {
         if (path === "/logout") { await A.destroySession(env.DB, request); return redirect("/", 303, { "set-cookie": A.clearCookie() }); }
         if (path === "/account") return S.accountPost(env, ctx, f, request);
         if (path === "/account/emails") return S.emailPrefsPost(env, ctx, f);
+        if (path === "/account/name") return S.namePost(env, ctx, f);
         if (path === "/badges/profile") return B.profilePost(env, ctx, f);
         let m;
         if ((m = path.match(/^\/courses\/([a-z0-9-]+)\/enroll$/))) return S.enroll(env, ctx, m[1]);
@@ -103,7 +150,7 @@ export default {
         if (path.startsWith("/admin/")) return handleAdmin(request, env, ctx, url, path, f);
         return S.notFound(ctx);
       }
-      return new Response("Method not allowed", { status: 405 });
+      return text("Method not allowed", 405);
     } catch (e) {
       console.error("academy error", e?.stack || e?.message);
       return errorPage();
@@ -113,16 +160,19 @@ export default {
   // Daily at 07:00 UTC (08:00 in Lagos): lesson reminders.
   async scheduled(event, env, exec) {
     if (!env.DB) return;
-    exec.waitUntil(M.dailyReminders(env).then((r) => console.log("daily reminders", JSON.stringify(r))).catch((e) => console.error("daily reminders failed", e?.stack || e?.message)));
+    // The finish-by email runs first so a learner who gets it is not also sent a lesson reminder the same morning.
+    exec.waitUntil(N.finishByPass(env).then((r) => console.log("finish-by", JSON.stringify(r))).catch((e) => console.error("finish-by failed", e?.stack || e?.message))
+      .then(() => M.dailyReminders(env)).then((r) => console.log("daily reminders", JSON.stringify(r))).catch((e) => console.error("daily reminders failed", e?.stack || e?.message)));
   },
 };
+export default app;
 
 // Branded error page that needs no database, so it still works when D1 is the problem.
 function errorPage() {
   try {
     return render({ session: null, n: nonce(), status: 500, title: "Something went wrong | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap" style="text-align:center;max-width:620px"><h1>Something went wrong</h1><p class="muted" style="margin:12px 0 22px">This is on our side, not yours. Please go back and try again in a minute. Your progress is saved. If it keeps happening, email <a href="mailto:info@zionstand.com">info@zionstand.com</a> and tell us what you were doing.</p><a class="btn" href="/">Go to the home page</a></div></section>` });
   } catch {
-    return new Response("Something went wrong. Please go back and try again.", { status: 500, headers: { "content-type": "text/plain" } });
+    return text("Something went wrong. Please go back and try again.", 500);
   }
 }
 
@@ -131,7 +181,7 @@ async function emailOff(env, ctx, url, post) {
   const box = (h) => render({ ...ctx, title: "Email settings | Zionstand Academy", robots: "noindex", body: `<div class="authbox"><div class="card">${h}</div></div>` });
   if (post) {
     const u = await M.optOutUser(env, id, t);
-    if (!u) return new Response("This link is not valid.", { status: 400, headers: { "content-type": "text/plain" } });
+    if (!u) return text("This link is not valid.", 400);
     return box(`<h1 style="font-size:1.6rem">Reminders are off</h1><p class="muted" style="margin-top:8px">We will not send lesson reminders or course news to ${esc(u.email)}. You will still get account emails such as receipts and password resets. You can turn reminders back on from your <a href="/account">account page</a>.</p>`);
   }
   return box(`<h1 style="font-size:1.6rem">Stop lesson reminders?</h1><p class="muted" style="margin-top:8px">You will still get account emails such as receipts and password resets.</p><form method="post" action="/email/off?u=${encodeURIComponent(id)}&t=${encodeURIComponent(t)}"><p style="margin-top:18px"><button class="btn" type="submit">Stop reminders</button></p></form>`);

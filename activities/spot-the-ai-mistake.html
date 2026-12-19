@@ -12,7 +12,11 @@
    PICTURE: the five STAND tiles, large, that fill as the learner places each part
    COLOUR and TYPE: Zionstand ink, warm paper, one sharp red; Inter throughout
    LAYOUT: one column; three steps as stacked sections with a sticky progress row */
-:root{color-scheme:light dark;--bg:light-dark(#f6f3ee,#0a0b10);--card:light-dark(#fff,#15161d);--ink:light-dark(#0a0b10,#f1efe9);--mute:light-dark(#6b6962,#a3a19a);--line:light-dark(#e2ddd3,#2a2b33);--red:#c0141f;--red2:light-dark(#fbe9ea,#3a1216);--ok:light-dark(#1f7a4a,#5fd39a);--okbg:light-dark(#e7f5ec,#10291c)}
+/* Older Android Chrome and iOS Safari (no light-dark()): plain light colours, dark ones by system setting or toggle. */
+:root{color-scheme:light dark;--red:#c0141f;--bg:#f6f3ee;--card:#fff;--ink:#0a0b10;--mute:#6b6962;--line:#e2ddd3;--red2:#fbe9ea;--ok:#1f7a4a;--okbg:#e7f5ec}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0a0b10;--card:#15161d;--ink:#f1efe9;--mute:#a3a19a;--line:#2a2b33;--red2:#3a1216;--ok:#5fd39a;--okbg:#10291c}}
+:root[data-theme=dark]{--bg:#0a0b10;--card:#15161d;--ink:#f1efe9;--mute:#a3a19a;--line:#2a2b33;--red2:#3a1216;--ok:#5fd39a;--okbg:#10291c}
+@supports (color:light-dark(#000,#fff)){:root{color-scheme:light dark;--bg:light-dark(#f6f3ee,#0a0b10);--card:light-dark(#fff,#15161d);--ink:light-dark(#0a0b10,#f1efe9);--mute:light-dark(#6b6962,#a3a19a);--line:light-dark(#e2ddd3,#2a2b33);--red:#c0141f;--red2:light-dark(#fbe9ea,#3a1216);--ok:light-dark(#1f7a4a,#5fd39a);--okbg:light-dark(#e7f5ec,#10291c)}}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}

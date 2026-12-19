@@ -3,7 +3,8 @@
 // Every send is logged in email_log; a dedupe key makes a repeat of the same event a no-op.
 import { esc } from "../shared/html.js";
 import { renderMarkdown } from "../shared/markdown.js";
-import { randomToken } from "../shared/auth.js";
+import { randomToken, timingSafeEqual } from "../shared/auth.js";
+import { reminderKey, reminderExtras } from "./nudges.js";
 
 export const siteUrl = (env) => (env.SITE_URL || "https://academy.zionstand.com").replace(/\/+$/, "");
 
@@ -86,6 +87,57 @@ export const TEMPLATES = {
     body: "Hi {{first_name}},\n\nYou are registered for **{{event}}**.\n\n**When:** {{when}}\n\n**Where:** {{where}}\n\nThe button below takes you straight to the session at start time. Save this email, and add the event to your calendar from the event page so you get a reminder.\n\nSee you there.",
     vars: ["first_name", "name", "event", "when", "where", "link"],
   },
+  workshop_registered: {
+    label: "Workshop registration", when: "When someone registers for the free workshop on /workshop.", kind: "account",
+    subject: "You are in: {{event}}",
+    cta: "Add to my calendar",
+    body: "Hi {{first_name}},\n\nYour free seat is saved for **{{event}}**.\n\n**When:** {{when}}\n\n**Where:** Online on Zoom. {{join}}\n\n**Bring:** one real task from your week, and a free AI assistant on your phone or laptop (ChatGPT, Claude, Gemini or Meta AI).\n\nPress the button below to add it to your calendar, with reminders a day before and an hour before.\n\nWant a head start? The free course AI Literacy in 7 Days is open now at academy.zionstand.com.\n\nSee you there,\nDavid and Tobi, Zionstand Academy",
+    vars: ["first_name", "name", "event", "when", "join", "link"],
+  },
+  workshop_admin_alert: {
+    label: "New workshop sign-up (to the team)", when: "To the team inbox (WORKSHOP_NOTIFY_TO, else MAIL_REPLY_TO) each time someone registers for the workshop.", kind: "account",
+    subject: "New workshop sign-up: {{reg_name}} ({{total}} so far)",
+    cta: "Open the list",
+    body: "New registration for **{{event}}**.\n\n**Name:** {{reg_name}}\n\n**Email:** {{reg_email}}\n\n**WhatsApp:** {{phone}}\n\n**Role:** {{role}}\n\n**Task:** {{task}}\n\n**Came from:** {{source}}\n\nTotal registered so far: **{{total}}**.",
+    vars: ["event", "reg_name", "reg_email", "phone", "role", "task", "source", "total", "link"],
+  },
+  // AI Literacy in 7 Days nudge sequence (see nudges.js). These replace the generic enrolled, next lesson and
+  // course completed emails for that one course only.
+  ai7_welcome: {
+    label: "AI Literacy: welcome and 7-day plan", when: "When someone enrols in AI Literacy in 7 Days. Sent instead of the generic enrolled email.", kind: "account",
+    subject: "Your 7-day plan: {{course}}",
+    cta: "Start Day 1",
+    body: "Hi {{first_name}},\n\nYou are in. **{{course}}** takes about 10 minutes a day. Here is your plan:\n\n{{plan}}\n\nEach day ends with a short quiz and a small task you do with a real AI assistant. Do one day at a time. If you miss a day, pick up the next morning.\n\n{{deadline_line}}\n\nThe course is free to join until {{free_until}}. Start Day 1 now while it is fresh.",
+    vars: ["first_name", "name", "course", "plan", "total", "finish_by", "free_until", "deadline_line", "link"],
+  },
+  ai7_reminder: {
+    label: "AI Literacy: reminder after a day away", when: "8:00 Lagos time, to AI Literacy learners who have not studied for about a day. Max one a day, never twice for the same lesson. Sent instead of the generic next lesson reminder.", kind: "reminder",
+    subject: "Day {{day}} is waiting: {{lesson}}",
+    cta: "Continue the course",
+    body: "Hi {{first_name}},\n\nYou have done {{done}} of {{total}} days of **{{course}}**. Next up is **Day {{day}}: {{lesson}}**. It takes about {{minutes}} minutes.\n\n{{deadline_line}}\n\nOne lesson today keeps you on track.",
+    vars: ["first_name", "name", "course", "day", "lesson", "minutes", "done", "total", "percent", "deadline_line", "link"],
+  },
+  ai7_midway: {
+    label: "AI Literacy: midway (3 of 7 done)", when: "Right after an AI Literacy learner completes their 3rd lesson. Once per learner.", kind: "reminder",
+    subject: "{{done}} of {{total}} done, {{first_name}}. Keep going",
+    cta: "Start the next day",
+    body: "Hi {{first_name}},\n\nYou have finished **{{done}} of {{total}} days** of {{course}}. The groundwork is done. From here on you put AI to work on your own tasks.\n\nNext up: **{{lesson}}**. {{left}} days to go.\n\n{{deadline_line}}",
+    vars: ["first_name", "name", "course", "done", "total", "left", "lesson", "deadline_line", "link"],
+  },
+  ai7_finish_by: {
+    label: "AI Literacy: finish-by reminder", when: "Once, at 8:00 Lagos time in the days before the finish-by date (from 20 to 24 January 2027), to everyone enrolled who has not finished.", kind: "reminder",
+    subject: "{{first_name}}, finish by {{finish_by}} for your free guide",
+    cta: "Continue the course",
+    body: "Hi {{first_name}},\n\nA quick heads-up: learners who finish **{{course}}** by **{{finish_by}}** get the **AI Starter Guide for Working Professionals** (PDF) free, along with their certificate.\n\nYou have done {{done}} of {{total}} days. What is left: {{todo}}. At about 10 minutes a day you can still make it.\n\nYour progress is saved, so pick up exactly where you stopped.",
+    vars: ["first_name", "name", "course", "done", "total", "left", "todo", "finish_by", "free_until", "link"],
+  },
+  ai7_complete: {
+    label: "AI Literacy: completed", when: "When an AI Literacy learner earns the certificate. Sent instead of the generic course completed email.", kind: "account",
+    subject: "You did it: {{course}} complete",
+    cta: "View your certificate",
+    body: "Hi {{first_name}},\n\nYou have completed **{{course}}**. Well done.\n\nYour certificate number is **{{code}}**. Open it with the button below and press **Add to LinkedIn profile** to show it on your LinkedIn in one click. A short post about what you learned, tagging Zionstand Academy, helps others find the course too.\n\n{{guide}}\n\n**What next?** You now know what AI is good at and how to ask it well. **{{next_course}}** is the next step: short lessons on using AI for your real work, from emails and reports to spreadsheets and research. [See {{next_course}}]({{next_link}})",
+    vars: ["first_name", "name", "course", "code", "guide", "next_course", "next_link", "link"],
+  },
   announcement: {
     label: "Message to learners", when: "Sent by an admin from the Emails page. The subject and text are written each time.", kind: "reminder",
     subject: "{{subject}}", cta: "", body: "{{message}}", vars: ["first_name", "name", "course"], fixed: true,
@@ -104,9 +156,13 @@ export async function loadTemplate(env, key) {
   return row ? { ...d, subject: row.subject, body: row.body_md, cta: row.cta, enabled: !!row.enabled, edited: row.updated_at } : { ...d, enabled: true, edited: "" };
 }
 
+// Email shell in the academy brand: warm paper, ink header with the red edge, square red button.
+// Web fonts load where the mail app allows them (Apple Mail, iOS); everyone else gets Helvetica/Arial.
+const EF = { head: "Manrope,'Helvetica Neue',Helvetica,Arial,sans-serif", body: "'DM Sans','Helvetica Neue',Helvetica,Arial,sans-serif" };
 function layout({ html, cta, link, footer }) {
-  const btn = cta && link ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:26px 0 6px"><tr><td style="background:#c0141f;border-radius:99px"><a href="${esc(link)}" style="display:inline-block;padding:13px 26px;color:#ffffff;font:600 15px Arial,Helvetica,sans-serif;text-decoration:none">${esc(cta)}</a></td></tr></table><p style="font:12px/1.5 Arial,Helvetica,sans-serif;color:#6a6f80;margin:8px 0 0">Or open this link: <a href="${esc(link)}" style="color:#c0141f;word-break:break-all">${esc(link)}</a></p>` : "";
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>Zionstand Academy</title></head><body style="margin:0;padding:0;background:#f6f3ee"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f3ee"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px"><tr><td style="background:#0a0b10;border-radius:14px 14px 0 0;padding:18px 26px;font:700 13px Arial,Helvetica,sans-serif;letter-spacing:.12em;color:#ffffff">ZIONSTAND <span style="color:#ff5a5f">ACADEMY</span></td></tr><tr><td style="background:#ffffff;border:1px solid #e6e0d6;border-top:0;border-radius:0 0 14px 14px;padding:28px 26px;font:16px/1.6 Arial,Helvetica,sans-serif;color:#14161d">${html.replace(/<p>/g, '<p style="margin:0 0 14px">').replace(/<a /g, '<a style="color:#c0141f" ')}${btn}</td></tr><tr><td style="padding:16px 8px;font:12px/1.6 Arial,Helvetica,sans-serif;color:#6a6f80;text-align:center">${footer}</td></tr></table></td></tr></table></body></html>`;
+  const btn = cta && link ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:26px 0 6px"><tr><td style="background:#cf2634"><a href="${esc(link)}" style="display:inline-block;padding:14px 24px;color:#ffffff;font:700 15px/1 ${EF.body};text-decoration:none">${esc(cta)} &rarr;</a></td></tr></table><p style="font:12px/1.5 ${EF.body};color:#65635c;margin:10px 0 0">Or open this link: <a href="${esc(link)}" style="color:#cf2634;word-break:break-all">${esc(link)}</a></p>` : "";
+  const body = html.replace(/<p>/g, '<p style="margin:0 0 14px">').replace(/<a /g, '<a style="color:#cf2634" ').replace(/<h([1-3])>/g, `<h$1 style="font:800 22px/1.15 ${EF.head};letter-spacing:-.02em;color:#151512;margin:0 0 12px">`);
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>Zionstand Academy</title><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Manrope:wght@800&display=swap" rel="stylesheet"></head><body style="margin:0;padding:0;background:#f4f1ea"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f1ea"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px"><tr><td style="background:#151512;border-left:6px solid #cf2634;padding:18px 26px;font:800 17px/1 ${EF.head};letter-spacing:-.04em;color:#ffffff">Zionstand <span style="font:700 10px/1 ${EF.body};letter-spacing:.2em;text-transform:uppercase;color:#f18b8e;padding-left:6px">ACADEMY</span></td></tr><tr><td style="background:#fffdf8;border:1px solid #d8d3c8;border-top:0;padding:30px 26px;font:16px/1.6 ${EF.body};color:#151512">${body}${btn}</td></tr><tr><td style="padding:16px 8px;font:12px/1.6 ${EF.body};color:#65635c;text-align:center">${footer}</td></tr></table></td></tr></table></body></html>`;
 }
 
 const toText = (md) => String(md || "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)");
@@ -127,11 +183,11 @@ async function unsubLink(env, user) {
 export async function compose(env, key, user, vars = {}, tpl = null) {
   const t = tpl || (await loadTemplate(env, key));
   const v = { name: user?.name || "", first_name: firstName(user?.name, user?.email), ...vars };
-  const raw = new Set(["link", "message", "feedback"]);
+  const raw = new Set(["link", "message", "feedback", "plan", "deadline_line", "guide", "next_link"]); // built by code, never from learner input
   const subject = fill(t.subject, v).slice(0, 200) || "Zionstand Academy";
   const md = fill(t.body, v, raw);
   const off = t.kind === "reminder" ? await unsubLink(env, user) : "";
-  const footer = `Zionstand Academy &middot; <a href="${esc(siteUrl(env))}" style="color:#6a6f80">${esc(siteUrl(env).replace(/^https:\/\//, ""))}</a>${off ? `<br>You get these because you are learning with us. <a href="${esc(off)}" style="color:#6a6f80">Stop reminders</a> or change it on your <a href="${esc(siteUrl(env))}/account" style="color:#6a6f80">account page</a>.` : ""}`;
+  const footer = `Zionstand Academy &middot; <a href="${esc(siteUrl(env))}" style="color:#65635c">${esc(siteUrl(env).replace(/^https:\/\//, ""))}</a>${off ? `<br>You get these because you are learning with us. <a href="${esc(off)}" style="color:#65635c">Stop reminders</a> or change it on your <a href="${esc(siteUrl(env))}/account" style="color:#65635c">account page</a>.` : ""}`;
   const html = layout({ html: renderMarkdown(md), cta: t.cta, link: v.link, footer });
   const text = `${toText(md)}${t.cta && v.link ? `\n\n${t.cta}: ${v.link}` : ""}\n\nZionstand Academy, ${siteUrl(env)}${off ? `\nStop reminders: ${off}` : ""}`;
   return { subject, html, text, off, kind: t.kind, enabled: t.enabled };
@@ -164,19 +220,26 @@ async function deliver(env, to, msg) {
 export async function sendTemplate(env, key, user, vars = {}, opts = {}) {
   try {
     if (!user || !user.email) return "skipped";
+    // Callers often pass the session user, which has no email settings. Load them so opt-out always holds.
+    if (user.id && (user.email_opt_out === undefined || user.email_token === undefined)) {
+      const r = await env.DB.prepare("SELECT email_opt_out, email_token FROM users WHERE id = ?").bind(user.id).first();
+      if (r) user = { ...user, email_opt_out: r.email_opt_out, email_token: r.email_token };
+    }
     const msg = await compose(env, key, user, vars, opts.tpl || null);
-    const log = (status, pid = "", err = "") => env.DB.prepare("INSERT INTO email_log (dedupe, user_id, to_email, template, subject, status, provider_id, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(dedupe) DO NOTHING").bind(opts.dedupe || null, user.id || null, user.email, key, msg.subject, status, pid, String(err).slice(0, 300)).run();
+    const log = (status, pid = "", err = "", dedupe = opts.dedupe) => env.DB.prepare("INSERT INTO email_log (dedupe, user_id, to_email, template, subject, status, provider_id, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(dedupe) DO NOTHING").bind(dedupe || null, user.id || null, user.email, key, msg.subject, status, pid, String(err).slice(0, 300)).run();
     if (opts.dedupe && (await env.DB.prepare("SELECT 1 FROM email_log WHERE dedupe = ?").bind(opts.dedupe).first())) return "duplicate";
-    if (!msg.enabled && !opts.force) { await log("skipped", "", "template turned off"); return "skipped"; }
-    if (msg.kind === "reminder" && user.email_opt_out && !opts.force) { await log("skipped", "", "learner opted out"); return "skipped"; }
-    if (mailMode(env) === "off") { await log("skipped", "", "email not set up"); return "skipped"; }
+    // A skip is logged without the dedupe key, so the email can still go once the reason is gone.
+    if (!msg.enabled && !opts.force) { await log("skipped", "", "template turned off", null); return "skipped"; }
+    if (msg.kind === "reminder" && user.email_opt_out && !opts.force) { await log("skipped", "", "learner opted out", null); return "skipped"; }
+    if (mailMode(env) === "off") { await log("skipped", "", "email not set up", null); return "skipped"; }
     // Claim the dedupe key before sending, so two requests at once cannot both send.
     if (opts.dedupe) {
       const claim = await env.DB.prepare("INSERT INTO email_log (dedupe, user_id, to_email, template, subject, status) VALUES (?, ?, ?, ?, ?, 'skipped') ON CONFLICT(dedupe) DO NOTHING").bind(opts.dedupe, user.id || null, user.email, key, msg.subject).run();
       if (!claim.meta.changes) return "duplicate";
     }
+    // A failed send releases its dedupe key (renamed to failed:...), so the next trigger or cron run can try again.
     const finish = (status, pid, err) => (opts.dedupe
-      ? env.DB.prepare("UPDATE email_log SET status = ?, provider_id = ?, error = ?, created_at = datetime('now') WHERE dedupe = ?").bind(status, pid, String(err).slice(0, 300), opts.dedupe).run()
+      ? env.DB.prepare("UPDATE email_log SET status = ?, provider_id = ?, error = ?, created_at = datetime('now'), dedupe = CASE WHEN ? = 'failed' THEN 'failed:' || id || ':' || dedupe ELSE dedupe END WHERE dedupe = ?").bind(status, pid, String(err).slice(0, 300), status, opts.dedupe).run()
       : log(status, pid, err));
     try {
       const pid = await deliver(env, user.email, msg);
@@ -211,23 +274,27 @@ export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}
       AND NOT EXISTS (SELECT 1 FROM certificates ce WHERE ce.user_id = e.user_id AND ce.course_id = e.course_id)
       AND e.created_at > datetime('now', '-60 days')
     ORDER BY e.created_at DESC LIMIT 2000`).all();
-  const recent = new Set((await env.DB.prepare("SELECT DISTINCT user_id FROM email_log WHERE template IN ('next_lesson','comeback') AND status = 'sent' AND created_at > datetime('now', '-20 hours')").all()).results.map((r) => r.user_id));
-  let sent = 0, checked = 0;
+  const recent = new Set((await env.DB.prepare("SELECT DISTINCT user_id FROM email_log WHERE template IN ('next_lesson','comeback','ai7_reminder','ai7_finish_by','ai7_midway') AND status = 'sent' AND created_at > datetime('now', '-20 hours')").all()).results.map((r) => r.user_id));
+  let sent = 0, checked = 0, fails = 0;
   for (const r of results) {
     if (sent >= limit) break;
+    if (fails >= 3) break; // the provider is refusing (for example a daily limit): stop, tomorrow's run retries
     if (recent.has(r.user_id)) continue;
     const last = Math.max(...[r.enrolled_at, r.last_lesson, r.last_quiz, r.last_sub].map(parseUtc).filter(Number.isFinite));
     const hours = (now - last) / 36e5;
-    const key = hours >= 20 && hours < 6 * 24 ? "next_lesson" : hours >= 7 * 24 && hours < 30 * 24 ? "comeback" : "";
+    let key = hours >= 20 && hours < 6 * 24 ? "next_lesson" : hours >= 7 * 24 && hours < 30 * 24 ? "comeback" : "";
     if (!key) continue;
+    const planKey = key === "next_lesson" ? reminderKey(env, r.slug) : "";
     checked++;
     const step = await nextStep(env, r.user_id, r.course_id, r.slug);
     if (!step) continue;
     const user = { id: r.user_id, email: r.email, name: r.name, email_token: r.email_token, email_opt_out: r.email_opt_out };
-    const res = await sendTemplate(env, key, user, { course: r.title, lesson: step.title, minutes: step.minutes, percent: step.percent, done: step.done, total: step.total, link: step.link }, { dedupe: `${key}:${r.user_id}:${r.course_id}:${step.ref}` });
-    if (res === "sent") { sent++; recent.add(r.user_id); }
+    const vars = { course: r.title, lesson: step.title, minutes: step.minutes, percent: step.percent, done: step.done, total: step.total, link: step.link };
+    // The plan course gets its own wording; the dedupe key stays next_lesson so switching never double-sends.
+    const res = await sendTemplate(env, planKey || key, user, planKey ? { ...vars, ...reminderExtras(env, step) } : vars, { dedupe: `${key}:${r.user_id}:${r.course_id}:${step.ref}` });
+    if (res === "sent") { sent++; fails = 0; recent.add(r.user_id); } else if (res === "failed") fails++;
   }
-  return { sent, checked };
+  return { sent, checked, stopped: fails >= 3 };
 }
 
 // The learner's next lesson, or the checkpoint they still owe once every lesson is done.
@@ -241,7 +308,7 @@ async function nextStep(env, userId, courseId, slug) {
   const l = results.find((x) => !x.done);
   if (l) return { ref: `l${l.id}`, title: l.title, minutes: l.duration_min || 10, percent, done: doneN, total, link: `${base}/learn/${slug}/${l.id}` };
   const m = await env.DB.prepare(`SELECT m.id, m.title FROM modules m WHERE m.course_id = ? AND (
-      (EXISTS (SELECT 1 FROM quiz_questions q WHERE q.module_id = m.id) AND COALESCE((SELECT MAX(a.score * 100 / a.total) FROM quiz_attempts a WHERE a.user_id = ? AND a.module_id = m.id AND a.total > 0), -1) < m.pass_mark)
+      (EXISTS (SELECT 1 FROM quiz_questions q WHERE q.module_id = m.id) AND COALESCE((SELECT MAX(CAST(ROUND(a.score * 100.0 / a.total) AS INTEGER)) FROM quiz_attempts a WHERE a.user_id = ? AND a.module_id = m.id AND a.total > 0), -1) < m.pass_mark)
       OR (m.assignment_md != '' AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.user_id = ? AND s.module_id = m.id AND s.status IN ('submitted','passed'))))
     ORDER BY m.position, m.id LIMIT 1`).bind(courseId, userId, userId).first();
   if (!m) return null;
@@ -251,7 +318,7 @@ async function nextStep(env, userId, courseId, slug) {
 // ---------- unsubscribe ----------
 export async function optOutUser(env, id, token) {
   const u = await env.DB.prepare("SELECT id, email, email_token FROM users WHERE id = ?").bind(Number(id) || 0).first();
-  if (!u || !u.email_token || !token || u.email_token !== token) return null;
+  if (!u || !u.email_token || !token || !timingSafeEqual(String(token), u.email_token)) return null;
   await env.DB.prepare("UPDATE users SET email_opt_out = 1 WHERE id = ?").bind(u.id).run();
   return u;
 }

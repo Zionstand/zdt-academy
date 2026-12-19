@@ -4,7 +4,7 @@
 // The secret key lives only in the Worker secret PAYSTACK_SECRET_KEY. It is never logged or sent to the browser.
 import { esc, redirect } from "../shared/html.js";
 import * as A from "../shared/auth.js";
-import { render, csrf, ngn } from "./ui.js";
+import { render, csrf, ngn, pageArgs, searchBox, pager } from "./ui.js";
 import { sendTemplate, siteUrl } from "./mail.js";
 
 // Hosts a checkout form may redirect to (the CSP form-action list also governs the redirect after submit).
@@ -89,10 +89,12 @@ export async function fulfil(env, reference, tx) {
     return { result: "mismatch", order: o };
   }
   // Atomic: grant access and mark paid together, only if the order is not already paid.
-  await env.DB.batch([
+  const res = await env.DB.batch([
     env.DB.prepare("INSERT INTO enrollments (user_id, course_id, source) SELECT user_id, course_id, 'paid' FROM orders WHERE reference = ? AND status != 'paid' ON CONFLICT(user_id, course_id) DO UPDATE SET source = 'paid'").bind(reference),
     env.DB.prepare("UPDATE orders SET status='paid', paid_at=datetime('now'), provider_id=?, note='' WHERE reference = ? AND status != 'paid'").bind(String(tx.id || ""), reference),
   ]);
+  // The callback and the webhook can arrive together. Only the one whose UPDATE changed the row logs and emails.
+  if (!res[1]?.meta?.changes) return { result: "already", order: { ...o, status: "paid" } };
   await audit(env, o.user_id, "payment_received", `${reference} ${o.amount_kobo / 100} NGN ${o.course_title}`);
   const u = await env.DB.prepare("SELECT u.id, u.email, u.name, c.slug FROM users u JOIN courses c ON c.id = ? WHERE u.id = ?").bind(o.course_id, o.user_id).first();
   if (u) await sendTemplate(env, "payment", u, { course: o.course_title, amount: ngn(Math.round(o.amount_kobo / 100)), reference, link: `${siteUrl(env)}/courses/${u.slug}` }, { dedupe: `payment:${reference}` });
@@ -100,7 +102,7 @@ export async function fulfil(env, reference, tx) {
 }
 
 // ---------- callback: where Paystack sends the buyer back ----------
-// The buyer arrives from another site, so the Strict login cookie is not sent here. We therefore
+// The buyer arrives from another site. The Lax login cookie is sent on this GET, but we do not rely on it:
 // verify with Paystack directly and answer with a page (not a redirect). The Continue link is a same-site click.
 export async function callback(env, ctx, url) {
   const ref = (url.searchParams.get("reference") || url.searchParams.get("trxref") || "").slice(0, 80);
@@ -157,10 +159,12 @@ export async function myOrders(env, ctx) {
   return render({ ...ctx, title: "My payments | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap"><h1 style="font-size:2rem;margin-bottom:16px">My payments</h1><table><tr><th>Course</th><th>Amount</th><th>Status</th><th>Date (UTC)</th><th>Reference</th></tr>${rows || '<tr><td colspan="5" class="muted">No payments yet.</td></tr>'}</table><p class="small muted" style="margin-top:14px">Quote the reference if you ever need help with a payment: <a href="https://zionstand.com/contact/">contact us</a>.</p></div></section>` });
 }
 
-export async function adminOrders(env, ctx, subnav) {
-  const { results } = await env.DB.prepare("SELECT reference, email, course_title, amount_kobo, status, note, created_at, paid_at FROM orders ORDER BY id DESC LIMIT 200").all();
-  const paid = results.filter((o) => o.status === "paid");
-  const total = paid.reduce((s, o) => s + o.amount_kobo, 0) / 100;
+export async function adminOrders(env, ctx, subnav, url = null) {
+  const pa = pageArgs(url), where = pa.q ? "WHERE (email LIKE ?1 ESCAPE '\\' OR reference LIKE ?1 ESCAPE '\\' OR course_title LIKE ?1 ESCAPE '\\')" : "", bind = pa.q ? [pa.like] : [];
+  const sums = await env.DB.prepare(`SELECT COUNT(*) AS n, COUNT(CASE WHEN status = 'paid' THEN 1 END) AS paid_n, COALESCE(SUM(CASE WHEN status = 'paid' THEN amount_kobo END), 0) AS paid_kobo FROM orders ${where}`).bind(...bind).first();
+  const { results } = await env.DB.prepare(`SELECT reference, email, course_title, amount_kobo, status, note, created_at, paid_at FROM orders ${where} ORDER BY id DESC LIMIT ${pa.per} OFFSET ${pa.offset}`).bind(...bind).all();
+  const paid = { length: sums.paid_n }; // totals cover every matching order, not just this page
+  const total = sums.paid_kobo / 100;
   const mode = payMode(env);
-  return render({ ...ctx, title: "Orders | Academy", robots: "noindex", body: `<section class="section"><div class="wrap">${subnav}<h1 style="font-size:2rem;margin-bottom:6px">Orders</h1><p class="muted" style="margin-bottom:14px">Payments: <b>${mode === "off" ? "not set up (add the PAYSTACK_SECRET_KEY secret)" : mode === "test" ? "TEST mode (no real money)" : "LIVE"}</b> &middot; ${paid.length} paid, ${ngn(total)} in the last ${results.length} orders. Refunds are made in the Paystack dashboard; then remove the student's access on the course page.</p><table><tr><th>When (UTC)</th><th>Student</th><th>Course</th><th>Amount</th><th>Status</th><th>Reference</th></tr>${results.map((o) => `<tr><td class="small">${esc((o.paid_at || o.created_at).slice(0, 16))}</td><td>${esc(o.email)}</td><td>${esc(o.course_title)}</td><td>${ngn(o.amount_kobo / 100)}</td><td><span class="pill ${o.status === "paid" ? "free" : ""}">${esc(o.status)}</span>${o.note ? `<div class="small muted">${esc(o.note)}</div>` : ""}</td><td class="mono">${esc(o.reference)}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">No orders yet.</td></tr>'}</table></div></section>` });
+  return render({ ...ctx, title: "Orders | Academy", robots: "noindex", body: `<section class="section"><div class="wrap">${subnav}<h1 style="font-size:2rem;margin-bottom:6px">Orders</h1><p class="muted" style="margin-bottom:14px">Payments: <b>${mode === "off" ? "not set up (add the PAYSTACK_SECRET_KEY secret)" : mode === "test" ? "TEST mode (no real money)" : "LIVE"}</b> &middot; ${paid.length} paid, ${ngn(total)} in the last ${results.length} orders. Refunds are made in the Paystack dashboard; then remove the student's access on the course page.</p>${searchBox("/admin/orders", pa.q, "Search email, reference or course")}<table><tr><th>When (UTC)</th><th>Student</th><th>Course</th><th>Amount</th><th>Status</th><th>Reference</th></tr>${results.map((o) => `<tr><td class="small">${esc((o.paid_at || o.created_at).slice(0, 16))}</td><td>${esc(o.email)}</td><td>${esc(o.course_title)}</td><td>${ngn(o.amount_kobo / 100)}</td><td><span class="pill ${o.status === "paid" ? "free" : ""}">${esc(o.status)}</span>${o.note ? `<div class="small muted">${esc(o.note)}</div>` : ""}</td><td class="mono">${esc(o.reference)}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">No orders yet.</td></tr>'}</table>${pager("/admin/orders", pa, sums.n)}</div></section>` });
 }

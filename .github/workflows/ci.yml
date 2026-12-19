@@ -1,0 +1,26 @@
+# Real CI for pull requests: build check + the end-to-end test suite, all local.
+# Nothing here deploys or touches live D1/R2 (no Cloudflare token is used).
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build check (asset hash + wrangler dry run)
+        run: npm run check
+      - name: End-to-end tests (wrangler dev --local)
+        run: npm test
+        env:
+          WRANGLER_SEND_METRICS: "false"

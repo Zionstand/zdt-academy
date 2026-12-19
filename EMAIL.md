@@ -12,6 +12,13 @@ The academy sends these emails. Admins can change the wording, turn any of them 
 | Assignment reviewed | Instructor passes or sends back an assignment | No |
 | Course completed | Certificate issued | No |
 | Password reset | Learner uses "Forgot your password?" | No |
+| Workshop registration | Someone registers on /workshop (confirmation with calendar button) | No |
+| New workshop sign-up | Same moment, to the team inbox: `WORKSHOP_NOTIFY_TO` (comma list) or else `MAIL_REPLY_TO` | No |
+| AI Literacy: welcome and 7-day plan | Enrolment in AI Literacy in 7 Days (replaces "Enrolled" for that course) | No |
+| AI Literacy: reminder after a day away | 08:00 Lagos, about a day without study (replaces "Next lesson reminder" for that course, same limits) | Yes |
+| AI Literacy: midway | Right after the learner completes their 3rd lesson, once | Yes |
+| AI Literacy: finish-by reminder | 08:00 Lagos, once per unfinished learner, from 20 to 24 Jan 2027 | Yes |
+| AI Literacy: completed | Certificate issued (replaces "Course completed" for that course): LinkedIn, free guide if finished by 24 Jan, next course | No |
 | Message to learners | Admin sends it from Admin > Emails (max 500 per send) | Yes |
 
 Every email is written to `email_log`. A dedupe key stops the same event sending twice.
@@ -40,3 +47,9 @@ Free plan: 3,000 a month but only 100 a day, which is too low once reminders run
 3. Leave `send_email` commented out. Deploy.
 
 If both are set, Cloudflare Email Service is used.
+
+## AI Literacy in 7 Days nudges (src/nudges.js)
+
+The five "AI Literacy" emails above. Dates and the course live in `plan()` in `src/nudges.js` and can be changed from `wrangler.jsonc` vars without code: `NUDGE_COURSE_SLUG`, `NUDGE_FINISH_BY` (Lagos date, default 2027-01-24), `NUDGE_REMIND_FROM` (default 2027-01-20), `NUDGE_FREE_UNTIL` (copy only), `NUDGE_NEXT_SLUG` (default ai-for-everyday-work; until it is published the completion email links to /courses).
+
+Learners who finish by the finish-by date get `/rewards/starter-guide`, which serves `rewards/ai-starter-guide.pdf` from the R2 bucket to them and to staff only. Upload the PDF on **Admin > Progress > Completion funnel**. That page also shows start rate, day 3 survival, finish rate, lesson-by-lesson drop-off, weekly cohorts and how many learners came back within 48 hours of each nudge.

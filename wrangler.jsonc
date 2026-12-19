@@ -3,6 +3,12 @@
   "name": "zionstand-academy",
   "main": "src/worker.js",
   "compatibility_date": "2025-11-01",
+  // Static assets (CSS, JS) from public/: served straight from the edge, never through the Worker.
+  // Every other path runs the Worker first. Cache headers for /assets/* are in public/_headers (one year, immutable);
+  // URLs carry ?v=<hash> from src/design/asset-version.js (npm run assets).
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/*", "!/assets/*"] },
+  // Set to false once academy.zionstand.com is confirmed as the only way in (the *.workers.dev URL bypasses
+  // anything set on the custom domain, such as Cloudflare Access on /admin/*).
   "workers_dev": true,
   "d1_databases": [{ "binding": "DB", "database_name": "zionstand-academy", "database_id": "adb2149b-7957-476f-9b74-1376d3f1f05e", "migrations_dir": "migrations" }],
   // Daily lesson reminders at 07:00 UTC (08:00 in Lagos).
@@ -15,10 +21,24 @@
     "MAIL_FROM": "academy@zionstand.com",
     "MAIL_FROM_NAME": "Zionstand Academy",
     // Replies to academy emails go to a real, monitored inbox.
-    "MAIL_REPLY_TO": "info@zionstand.com"
+    "MAIL_REPLY_TO": "info@zionstand.com",
+    // New workshop sign-up alerts go here (comma-separated for more than one).
+    "WORKSHOP_NOTIFY_TO": "admin@zionstand.com"
   },
   // Email: uncomment once zionstand.com is onboarded in Cloudflare Email Service (see EMAIL.md).
   // Without it (and without a RESEND_API_KEY secret) the academy logs emails as skipped and sends nothing.
   // "send_email": [{ "name": "EMAIL", "remote": true }],
-  "observability": { "enabled": true }
+  "observability": { "enabled": true, "traces": { "enabled": true } }
+  // Staging (not active yet). To use it: create D1 "zionstand-academy-staging" and R2 "zionstand-academy-files-staging",
+  // put their ids below, uncomment, and deploy with `npx wrangler deploy --env staging`. Staging gets its own
+  // worker (zionstand-academy-staging), database, bucket and no cron, so tests never touch learners.
+  // ,"env": {
+  //   "staging": {
+  //     "workers_dev": true,
+  //     "d1_databases": [{ "binding": "DB", "database_name": "zionstand-academy-staging", "database_id": "<staging-d1-id>", "migrations_dir": "migrations" }],
+  //     "r2_buckets": [{ "binding": "FILES", "bucket_name": "zionstand-academy-files-staging" }],
+  //     "triggers": { "crons": [] },
+  //     "vars": { "SITE_URL": "https://zionstand-academy-staging.workers.dev", "MAIL_FROM": "academy@zionstand.com", "MAIL_FROM_NAME": "Zionstand Academy (staging)", "MAIL_REPLY_TO": "info@zionstand.com", "WORKSHOP_NOTIFY_TO": "admin@zionstand.com" }
+  //   }
+  // }
 }

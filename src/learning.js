@@ -1,9 +1,11 @@
 // Module checkpoints (quiz and assignment), course completion, certificates, and the admin progress and review pages.
+import { MARK, guillocheFrame, seal } from "./design/art.js";
 import { esc, redirect } from "../shared/html.js";
 import { renderMarkdown } from "../shared/markdown.js";
 import { render, csrf } from "./ui.js";
 import { notFound, audit, enrolled, curriculum } from "./student.js";
 import { sendTemplate, siteUrl } from "./mail.js";
+import { isPlanCourse, sendPlanComplete } from "./nudges.js";
 import { checkBadges, badgeNote } from "./badges.js";
 import { linkedinButtons, certUrl } from "./linkedin.js";
 
@@ -54,12 +56,18 @@ export async function courseStatus(env, userId, courseId) {
     env.DB.prepare("SELECT m.id, m.title, m.pass_mark, m.assignment_md != '' AS has_assign, (SELECT COUNT(*) FROM quiz_questions q WHERE q.module_id = m.id) AS qn FROM modules m WHERE m.course_id = ? ORDER BY m.position, m.id").bind(courseId).all(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM lessons WHERE course_id = ?").bind(courseId).first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = ? AND l.course_id = ?").bind(userId, courseId).first(),
-    env.DB.prepare("SELECT a.module_id, MAX(a.score * 100 / a.total) AS best FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE a.user_id = ? AND m.course_id = ? AND a.total > 0 GROUP BY a.module_id").bind(userId, courseId).all(),
+    env.DB.prepare("SELECT a.module_id, MAX(CAST(ROUND(a.score * 100.0 / a.total) AS INTEGER)) AS best FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE a.user_id = ? AND m.course_id = ? AND a.total > 0 GROUP BY a.module_id").bind(userId, courseId).all(),
     env.DB.prepare("SELECT s.module_id, s.status FROM submissions s JOIN modules m ON m.id = s.module_id WHERE s.user_id = ? AND m.course_id = ?").bind(userId, courseId).all(),
   ]);
-  const bestBy = new Map(best.results.map((r) => [r.module_id, r.best]));
-  const subBy = new Map(subs.results.map((r) => [r.module_id, r.status]));
-  const modules = mods.results.map((m) => {
+  return statusFrom(mods.results, lessons.n, done.n, best.results, subs.results);
+}
+
+// The same rules as courseStatus, from rows already loaded (used per learner by courseStatus, in bulk by learnerRows).
+function statusFrom(mods, lessonsN, doneN, bestRows, subRows) {
+  const lessons = { n: lessonsN }, done = { n: doneN };
+  const bestBy = new Map(bestRows.map((r) => [r.module_id, r.best]));
+  const subBy = new Map(subRows.map((r) => [r.module_id, r.status]));
+  const modules = mods.map((m) => {
     const b = bestBy.has(m.id) ? bestBy.get(m.id) : null;
     const quizOk = !m.qn || (b !== null && b >= m.pass_mark);
     const sub = subBy.get(m.id) || "";
@@ -83,7 +91,8 @@ export async function certificateFor(env, user, course) {
   const cert = await env.DB.prepare("SELECT code, issued_at FROM certificates WHERE user_id = ? AND course_id = ?").bind(user.id, course.id).first();
   if (ins.meta?.changes && cert) {
     await audit(env, user.id, "certificate_issued", course.title);
-    await sendTemplate(env, "certificate", user, { course: course.title, code: cert.code, link: `${siteUrl(env)}/certificates/${cert.code}` }, { dedupe: `certificate:${cert.code}` });
+    if (isPlanCourse(env, course.slug)) await sendPlanComplete(env, user, course, cert);
+    else await sendTemplate(env, "certificate", user, { course: course.title, code: cert.code, link: `${siteUrl(env)}/certificates/${cert.code}` }, { dedupe: `certificate:${cert.code}` });
     await checkBadges(env, user);
   }
   return cert;
@@ -122,7 +131,7 @@ export async function checkpointPage(env, ctx, slug, moduleId, url) {
         return `<div class="card" style="margin:12px 0"><p><b>${i + 1}. ${esc(q.prompt)}</b></p><ul style="list-style:none;padding:0;margin:8px 0">${opts.map((o, j) => `<li style="padding:4px 0">${j === q.correct ? "&#10003;" : a === j ? "&#10007;" : "&nbsp;&nbsp;"} <span style="${j === q.correct ? "font-weight:600;color:var(--ok)" : a === j ? "color:var(--bad)" : ""}">${esc(o)}</span>${a === j ? ' <span class="small muted">(your answer)</span>' : ""}</li>`).join("")}</ul>${q.explanation ? `<p class="small muted">${esc(q.explanation)}</p>` : ""}</div>`;
       }).join("")}<p><a class="btn sec" href="/learn/${esc(slug)}/m/${m.id}">Take the quiz again</a></p>`;
     } else {
-      quiz = `${head}<form method="post" action="/learn/${esc(slug)}/m/${m.id}/quiz" style="margin-top:12px">${csrf(ctx.session)}${qs.map((q, i) => `<fieldset class="card" style="margin:12px 0;border:1px solid #e6e0d6"><legend style="font-weight:600;padding:0 6px">${i + 1}. ${esc(q.prompt)}</legend>${JSON.parse(q.options_json).map((o, j) => `<label style="display:flex;gap:10px;align-items:flex-start;font-weight:400;margin:8px 0"><input type="radio" name="q${q.id}" value="${j}" required style="width:auto;margin-top:5px"> <span>${esc(o)}</span></label>`).join("")}</fieldset>`).join("")}<button class="btn" type="submit">Submit answers</button></form>`;
+      quiz = `${head}<form method="post" action="/learn/${esc(slug)}/m/${m.id}/quiz" style="margin-top:12px">${csrf(ctx.session)}${qs.map((q, i) => `<fieldset class="card" style="margin:12px 0;border:1px solid #d8d3c8"><legend style="font-weight:600;padding:0 6px">${i + 1}. ${esc(q.prompt)}</legend>${JSON.parse(q.options_json).map((o, j) => `<label style="display:flex;gap:10px;align-items:flex-start;font-weight:400;margin:8px 0"><input type="radio" name="q${q.id}" value="${j}" required style="width:auto;margin-top:5px"> <span>${esc(o)}</span></label>`).join("")}</fieldset>`).join("")}<button class="btn" type="submit">Submit answers</button></form>`;
     }
   }
 
@@ -137,7 +146,7 @@ export async function checkpointPage(env, ctx, slug, moduleId, url) {
   const cert = st.complete ? await certificateFor(env, ctx.session.user, c) : null;
   const done = ms.ok ? `<div class="flash ok" role="status">Module checkpoint complete.</div>` : "";
   const nav = cert ? `<span class="row" style="gap:8px;flex-wrap:wrap"><a class="btn" href="/certificates/${esc(cert.code)}">View your certificate</a> ${linkedinButtons(env, { ...cert, course_title: c.title }, { compact: true })}</span>` : nextLesson ? `<a class="btn ${ms.ok ? "" : "sec"}" href="/learn/${esc(slug)}/${nextLesson.id}">Next module &rarr;</a>` : `<a class="btn sec" href="/courses/${esc(slug)}">Back to course</a>`;
-  const body = wrap(`<div style="max-width:780px"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><span class="eyebrow" style="display:block;margin-top:14px">Module checkpoint</span><h1 style="font-size:clamp(1.6rem,3.4vw,2.3rem);margin:6px 0 20px">${esc(m.title)}</h1>${done}${quiz}${assign}<div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #e6e0d6"><span class="small muted">Course progress: ${st.lessonsDone}/${st.lessonsTotal} lessons, ${st.quizzesPassed}/${st.quizzes} quizzes, ${st.assignsIn}/${st.assigns} assignments</span>${nav}</div></div>`);
+  const body = wrap(`<div style="max-width:780px"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><span class="eyebrow" style="display:block;margin-top:14px">Module checkpoint</span><h1 style="font-size:clamp(1.6rem,3.4vw,2.3rem);margin:6px 0 20px">${esc(m.title)}</h1>${done}${quiz}${assign}<div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #d8d3c8"><span class="small muted">Course progress: ${st.lessonsDone}/${st.lessonsTotal} lessons, ${st.quizzesPassed}/${st.quizzes} quizzes, ${st.assignsIn}/${st.assigns} assignments</span>${nav}</div></div>`);
   return render({ ...ctx, title: `Checkpoint: ${m.title} | ${c.title}`, robots: "noindex", body });
 }
 
@@ -150,6 +159,7 @@ export async function quizPost(env, ctx, slug, moduleId, f) {
   let score = 0;
   for (const q of qs) { const a = int(f.get(`q${q.id}`), -1); answers[q.id] = a; if (a === q.correct) score++; }
   await env.DB.prepare("INSERT INTO quiz_attempts (user_id, module_id, score, total, answers_json) VALUES (?, ?, ?, ?, ?)").bind(ctx.session.user.id, x.m.id, score, qs.length, JSON.stringify(answers)).run();
+  await certificateFor(env, ctx.session.user, x.c); // issue on the day the course is finished, not on a later visit
   const note = badgeNote(await checkBadges(env, ctx.session.user));
   return redirect(`/learn/${slug}/m/${x.m.id}?r=1${note ? `&ok=${encodeURIComponent(note)}` : ""}`);
 }
@@ -162,6 +172,7 @@ export async function assignmentPost(env, ctx, slug, moduleId, f) {
   if (!body && !link) return back(here, "", "Write an answer or add a link to your work.");
   if (link && !/^https:\/\/\S+$/.test(link)) return back(here, "", "The link must start with https://");
   await env.DB.prepare("INSERT INTO submissions (user_id, module_id, body_md, link) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, module_id) DO UPDATE SET body_md = excluded.body_md, link = excluded.link, status = CASE WHEN submissions.status = 'passed' THEN 'passed' ELSE 'submitted' END, updated_at = datetime('now')").bind(ctx.session.user.id, x.m.id, body, link).run();
+  await certificateFor(env, ctx.session.user, x.c);
   const note = badgeNote(await checkBadges(env, ctx.session.user));
   return back(here, `Assignment submitted.${note ? " " + note : ""}`);
 }
@@ -172,7 +183,7 @@ export async function certificatePage(env, ctx, code, url) {
   if (!cert) return notFound(ctx);
   const date = new Date(cert.issued_at.replace(" ", "T") + "Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
   const mine = !!(ctx.session && ctx.session.user.id === cert.user_id), link = certUrl(env, cert.code);
-  const body = `<section class="section"><div class="wrap" style="max-width:900px"><div class="card cert" style="text-align:center;padding:clamp(28px,6vw,64px);border:2px solid var(--ink);outline:6px solid var(--paper);box-shadow:0 0 0 8px var(--red)"><span class="eyebrow">Zionstand Academy</span><p class="muted" style="margin-top:28px">This certifies that</p><h1 style="font-size:clamp(2rem,6vw,3.4rem);margin:10px 0">${esc(cert.learner_name)}</h1><p class="muted">has successfully completed</p><h2 style="margin:10px 0 26px">${esc(cert.course_title)}</h2><p class="small">Issued ${esc(date)} &middot; Certificate ${esc(cert.code)}</p><p class="small muted" style="margin-top:6px">Verify at ${esc(url.origin)}/certificates/${esc(cert.code)}</p></div>${mine ? `<div class="card noprint" style="margin-top:22px;text-align:center"><h2 style="font-size:1.25rem">Show it on LinkedIn</h2><p class="muted" style="margin:6px auto 14px;max-width:56ch">Add this certificate to the Licenses and certifications part of your LinkedIn profile in one click. The course, issuer, date, number and check link are filled in for you.</p><p class="row" style="gap:8px;justify-content:center;flex-wrap:wrap">${linkedinButtons(env, cert)} <button class="btn sec" type="button" id="cp" data-u="${esc(link)}">Copy link</button></p></div>` : ""}<p style="margin-top:18px;text-align:center" class="noprint"><button class="btn sec" type="button" id="pr">Print or save as PDF</button> <a class="btn sec" href="/courses/${esc(cert.slug)}">About this course</a></p></div></section>`;
+  const body = `<section class="section certpage"><div class="wrap certwrap"><article class="certx" data-tilt aria-label="Certificate ${esc(cert.code)}">${guillocheFrame()}<div class="certx-top"><span class="certx-brand">${MARK(18)}<b>Zionstand</b><span>Academy</span></span><span class="certx-k">Certificate of completion</span></div><div class="certx-body"><p class="certx-s">This certifies that</p><h1 class="certx-name">${esc(cert.learner_name)}</h1><p class="certx-s">has successfully completed</p><h2 class="certx-course">${esc(cert.course_title)}</h2></div><dl class="certx-foot"><div><dt>Issued</dt><dd>${esc(date)}</dd></div><div><dt>Certificate</dt><dd>${esc(cert.code)}</dd></div><div><dt>Verify at</dt><dd>${esc(url.origin.replace(/^https?:\/\//, ""))}/certificates/${esc(cert.code)}</dd></div><div class="certx-seal">${seal(104)}</div></dl></article>${mine ? `<div class="card noprint certx-share"><h2>Show it on LinkedIn</h2><p class="muted">Add this certificate to the Licenses and certifications part of your LinkedIn profile in one click. The course, issuer, date, number and check link are filled in for you.</p><p class="row certx-btns">${linkedinButtons(env, cert)} <button class="btn sec" type="button" id="cp" data-u="${esc(link)}">Copy link</button></p></div>` : ""}<p class="noprint certx-btns certx-actions"><button class="btn sec" type="button" id="pr">Print or save as PDF</button> <a class="btn sec" href="/courses/${esc(cert.slug)}">About this course</a></p></div></section>`;
   return render({ ...ctx, title: `Certificate: ${cert.course_title} | Zionstand Academy`, robots: "noindex", body, og: { title: `${cert.learner_name} completed ${cert.course_title}`, desc: `Certificate ${cert.code}, issued by Zionstand Academy on ${date}. Check it is genuine at this link.`, url: link }, script: "var b=document.getElementById('pr');if(b)b.addEventListener('click',function(){window.print()});var c=document.getElementById('cp');if(c)c.addEventListener('click',function(){navigator.clipboard.writeText(c.dataset.u).then(function(){c.textContent='Link copied'})});" });
 }
 
@@ -216,14 +227,23 @@ async function learnerRows(env, courseId) {
       (SELECT code FROM certificates ce WHERE ce.user_id = u.id AND ce.course_id = e.course_id) AS cert
      FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.course_id = ? ORDER BY e.created_at DESC LIMIT 1000`,
   ).bind(courseId).all();
-  const rows = [];
-  for (const p of people) rows.push({ ...p, st: await courseStatus(env, p.id, courseId) });
-  return rows;
+  // Four grouped queries for every learner at once, instead of five queries per learner.
+  const [mods, lessons, done, best, subs] = await Promise.all([
+    env.DB.prepare("SELECT m.id, m.title, m.pass_mark, m.assignment_md != '' AS has_assign, (SELECT COUNT(*) FROM quiz_questions q WHERE q.module_id = m.id) AS qn FROM modules m WHERE m.course_id = ? ORDER BY m.position, m.id").bind(courseId).all(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM lessons WHERE course_id = ?").bind(courseId).first(),
+    env.DB.prepare("SELECT p.user_id, COUNT(*) AS n FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE l.course_id = ? GROUP BY p.user_id").bind(courseId).all(),
+    env.DB.prepare("SELECT a.user_id, a.module_id, MAX(CAST(ROUND(a.score * 100.0 / a.total) AS INTEGER)) AS best FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE m.course_id = ? AND a.total > 0 GROUP BY a.user_id, a.module_id").bind(courseId).all(),
+    env.DB.prepare("SELECT s.user_id, s.module_id, s.status FROM submissions s JOIN modules m ON m.id = s.module_id WHERE m.course_id = ?").bind(courseId).all(),
+  ]);
+  const doneBy = new Map(done.results.map((r) => [r.user_id, r.n]));
+  const group = (rows) => { const g = new Map(); for (const r of rows) { if (!g.has(r.user_id)) g.set(r.user_id, []); g.get(r.user_id).push(r); } return g; };
+  const bestBy = group(best.results), subBy = group(subs.results);
+  return people.map((p) => ({ ...p, st: statusFrom(mods.results, lessons.n, doneBy.get(p.id) || 0, bestBy.get(p.id) || [], subBy.get(p.id) || []) }));
 }
 
 export async function progressIndex(env, ctx, subnav) {
   const { results } = await env.DB.prepare("SELECT c.id, c.title, c.status, (SELECT COUNT(*) FROM enrollments e WHERE e.course_id = c.id) AS learners, (SELECT COUNT(*) FROM certificates ce WHERE ce.course_id = c.id) AS completed, (SELECT COUNT(DISTINCT p.user_id) FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE l.course_id = c.id) AS started FROM courses c ORDER BY c.position, c.id").all();
-  return render({ ...ctx, title: "Progress | Academy", robots: "noindex", body: wrap(`${subnav("/admin/progress")}<h1 style="font-size:2rem;margin-bottom:6px">Learner progress</h1><p class="muted" style="margin-bottom:16px">Open a course to see each learner's lessons, quiz scores, assignments and certificate.</p><table><tr><th>Course</th><th>Learners</th><th>Started</th><th>Completed</th><th>Completion rate</th></tr>${results.map((c) => `<tr><td><a href="/admin/courses/${c.id}/progress"><b>${esc(c.title)}</b></a>${c.status !== "published" ? ' <span class="pill">draft</span>' : ""}</td><td>${c.learners}</td><td>${c.started}</td><td>${c.completed}</td><td>${pctOf(c.completed, c.learners)}%</td></tr>`).join("") || '<tr><td colspan="5" class="muted">No courses yet.</td></tr>'}</table>`) });
+  return render({ ...ctx, title: "Progress | Academy", robots: "noindex", body: wrap(`${subnav("/admin/progress")}<h1 style="font-size:2rem;margin-bottom:6px">Learner progress</h1><p class="muted" style="margin-bottom:16px">Open a course to see each learner's lessons, quiz scores, assignments and certificate. See where learners stop on the <a href="/admin/funnel">completion funnel</a>.</p><table><tr><th>Course</th><th>Learners</th><th>Started</th><th>Completed</th><th>Completion rate</th></tr>${results.map((c) => `<tr><td><a href="/admin/courses/${c.id}/progress"><b>${esc(c.title)}</b></a>${c.status !== "published" ? ' <span class="pill">draft</span>' : ""}</td><td>${c.learners}</td><td>${c.started}</td><td>${c.completed}</td><td>${pctOf(c.completed, c.learners)}%</td></tr>`).join("") || '<tr><td colspan="5" class="muted">No courses yet.</td></tr>'}</table>`) });
 }
 
 const fmt = (s) => (s ? esc(String(s).slice(0, 16).replace("T", " ")) : '<span class="muted">never</span>');
@@ -236,7 +256,7 @@ export async function courseProgress(env, ctx, subnav, courseId) {
   const avg = rows.length ? Math.round(rows.reduce((s, r) => s + pctOf(r.st.lessonsDone, r.st.lessonsTotal), 0) / rows.length) : 0;
   const cards = [[rows.length, "Learners"], [started, "Started"], [completed, "Completed"], [avg + "%", "Average lessons done"]].map(([n, l]) => `<div class="card"><b style="font:600 1.8rem var(--head);display:block">${n}</b>${l}</div>`).join("");
   const table = `<table><tr><th>Learner</th><th>Lessons</th><th>Quizzes passed</th><th>Assignments in</th><th>Last active</th><th>Certificate</th></tr>${rows.map((r) => { const p = pctOf(r.st.lessonsDone, r.st.lessonsTotal); return `<tr><td>${esc(r.name)}<div class="small muted">${esc(r.email)} &middot; enrolled ${esc(r.enrolled_at.slice(0, 10))} (${esc(r.source)})</div></td><td style="min-width:140px"><div class="bar" style="margin:6px 0 4px"><i style="width:${p}%"></i></div><span class="small">${r.st.lessonsDone}/${r.st.lessonsTotal} &middot; ${p}%</span></td><td>${r.st.quizzesPassed}/${r.st.quizzes}<div class="small muted">${r.st.modules.filter((m) => m.qn).map((m) => (m.best === null ? "&ndash;" : m.best + "%")).join(" ")}</div></td><td>${r.st.assignsIn}/${r.st.assigns}${r.st.modules.some((m) => m.sub === "needs_work") ? ' <span class="pill paid">needs work</span>' : ""}</td><td class="small">${fmt(r.last_at)}</td><td>${r.cert ? `<a href="/certificates/${esc(r.cert)}" class="small">${esc(r.cert)}</a>` : '<span class="muted small">not yet</span>'}</td></tr>`; }).join("") || '<tr><td colspan="6" class="muted">No learners yet.</td></tr>'}</table>`;
-  return render({ ...ctx, title: `Progress: ${c.title} | Academy`, robots: "noindex", body: wrap(`${subnav("/admin/progress")}<p class="small"><a href="/admin/progress">&larr; All courses</a></p><div class="row sb" style="margin:10px 0 4px"><h1 style="font-size:1.8rem">${esc(c.title)}</h1><a class="btn sec sm" href="/admin/courses/${c.id}/progress.csv">Download CSV</a></div><div class="grid g2" style="margin:18px 0">${cards}</div>${table}`) });
+  return render({ ...ctx, title: `Progress: ${c.title} | Academy`, robots: "noindex", body: wrap(`${subnav("/admin/progress")}<p class="small"><a href="/admin/progress">&larr; All courses</a></p><div class="row sb" style="margin:10px 0 4px"><h1 style="font-size:1.8rem">${esc(c.title)}</h1><span class="row" style="gap:8px"><a class="btn sec sm" href="/admin/funnel?course=${c.id}">Completion funnel</a><a class="btn sec sm" href="/admin/courses/${c.id}/progress.csv">Download CSV</a></span></div><div class="grid g2" style="margin:18px 0">${cards}</div>${table}`) });
 }
 
 const csvCell = (v) => { const s = String(v ?? ""); return /^[=+\-@]/.test(s) ? `"'${s.replace(/"/g, '""')}"` : /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -254,7 +274,7 @@ export async function reviewQueue(env, ctx, subnav, url) {
   const show = ["submitted", "needs_work", "passed"].includes(url.searchParams.get("status")) ? url.searchParams.get("status") : "submitted";
   const { results } = await env.DB.prepare("SELECT s.*, u.name, u.email, m.title AS module_title, m.assignment_md, c.title AS course_title FROM submissions s JOIN users u ON u.id = s.user_id JOIN modules m ON m.id = s.module_id JOIN courses c ON c.id = m.course_id WHERE s.status = ? ORDER BY s.updated_at ASC LIMIT 100").bind(show).all();
   const tabs = [["submitted", "Waiting for review"], ["needs_work", "Sent back"], ["passed", "Passed"]].map(([k, l]) => `<a class="btn ${k === show ? "" : "sec"} sm" href="/admin/reviews?status=${k}">${l}</a>`).join("");
-  const items = results.map((s) => `<div class="card" style="margin-bottom:16px"><div class="row sb"><div><b>${esc(s.name)}</b> <span class="small muted">${esc(s.email)}</span><div class="small muted">${esc(s.course_title)} &middot; ${esc(s.module_title)} &middot; updated ${esc(s.updated_at.slice(0, 16))}</div></div></div><details style="margin:10px 0"><summary class="small">Assignment brief</summary><div class="prose small">${renderMarkdown(s.assignment_md)}</div></details><div class="prose" style="background:#faf8f4;border-radius:10px;padding:12px 16px">${s.body_md ? renderMarkdown(s.body_md) : '<p class="muted">No written answer.</p>'}${s.link ? `<p><a href="${esc(s.link)}" target="_blank" rel="noopener nofollow">${esc(s.link)}</a></p>` : ""}</div><form method="post" action="/admin/reviews/save" style="margin-top:12px">${csrf(ctx.session)}<input type="hidden" name="id" value="${s.id}"><input type="hidden" name="back" value="${show}"><label for="fb${s.id}">Feedback for the learner (optional)</label><textarea id="fb${s.id}" name="feedback_md" style="min-height:80px">${esc(s.feedback_md)}</textarea><div class="row" style="margin-top:10px"><button class="btn sm" type="submit" name="status" value="passed">Mark passed</button><button class="btn bad sm" type="submit" name="status" value="needs_work">Send back for more work</button></div></form></div>`).join("");
+  const items = results.map((s) => `<div class="card" style="margin-bottom:16px"><div class="row sb"><div><b>${esc(s.name)}</b> <span class="small muted">${esc(s.email)}</span><div class="small muted">${esc(s.course_title)} &middot; ${esc(s.module_title)} &middot; updated ${esc(s.updated_at.slice(0, 16))}</div></div></div><details style="margin:10px 0"><summary class="small">Assignment brief</summary><div class="prose small">${renderMarkdown(s.assignment_md)}</div></details><div class="prose" style="background:#faf8f4;border-radius:0;padding:12px 16px">${s.body_md ? renderMarkdown(s.body_md) : '<p class="muted">No written answer.</p>'}${s.link ? `<p><a href="${esc(s.link)}" target="_blank" rel="noopener nofollow">${esc(s.link)}</a></p>` : ""}</div><form method="post" action="/admin/reviews/save" style="margin-top:12px">${csrf(ctx.session)}<input type="hidden" name="id" value="${s.id}"><input type="hidden" name="back" value="${show}"><label for="fb${s.id}">Feedback for the learner (optional)</label><textarea id="fb${s.id}" name="feedback_md" style="min-height:80px">${esc(s.feedback_md)}</textarea><div class="row" style="margin-top:10px"><button class="btn sm" type="submit" name="status" value="passed">Mark passed</button><button class="btn bad sm" type="submit" name="status" value="needs_work">Send back for more work</button></div></form></div>`).join("");
   return render({ ...ctx, title: "Reviews | Academy", robots: "noindex", body: wrap(`${subnav("/admin/reviews")}<h1 style="font-size:2rem;margin-bottom:6px">Assignment reviews</h1><p class="muted" style="margin-bottom:14px">Submitted assignments count toward completion straight away. Send one back only if it needs more work; that holds the learner's certificate until they resubmit.</p><div class="row" style="margin-bottom:18px">${tabs}</div>${items || '<p class="muted">Nothing here.</p>'}`) });
 }
 
@@ -264,11 +284,15 @@ export async function reviewSave(env, ctx, f) {
   const feedback = String(f.get("feedback_md") || "").trim().slice(0, 10000);
   await env.DB.prepare("UPDATE submissions SET status = ?, feedback_md = ?, reviewed_at = datetime('now') WHERE id = ?").bind(status, feedback, id).run();
   await audit(env, ctx.session.user.id, "submission_reviewed", `${id}: ${status}`);
-  const s = await env.DB.prepare("SELECT s.module_id, u.id, u.email, u.name, m.title AS module_title, c.title AS course_title, c.slug FROM submissions s JOIN users u ON u.id = s.user_id JOIN modules m ON m.id = s.module_id JOIN courses c ON c.id = m.course_id WHERE s.id = ?").bind(id).first();
+  const s = await env.DB.prepare("SELECT s.module_id, u.id, u.email, u.name, m.title AS module_title, c.id AS course_id, c.title AS course_title, c.slug FROM submissions s JOIN users u ON u.id = s.user_id JOIN modules m ON m.id = s.module_id JOIN courses c ON c.id = m.course_id WHERE s.id = ?").bind(id).first();
   if (s) {
     const p = sendTemplate(env, "assignment_feedback", { id: s.id, email: s.email, name: s.name }, { course: s.course_title, module: s.module_title, result: status === "passed" ? "Passed" : "Needs a little more work", feedback: feedback ? `Feedback from your instructor:\n\n${feedback}` : "", link: `${siteUrl(env)}/learn/${s.slug}/m/${s.module_id}` });
     if (ctx.wait) ctx.wait(p); else await p;
-    if (status === "passed") await checkBadges(env, { id: s.id, email: s.email, name: s.name });
+    if (status === "passed") {
+      // Passing a piece of work that was sent back can be the last step: issue the certificate now.
+      await certificateFor(env, { id: s.id, email: s.email, name: s.name }, { id: s.course_id, title: s.course_title, slug: s.slug });
+      await checkBadges(env, { id: s.id, email: s.email, name: s.name });
+    }
   }
   return back(`/admin/reviews?status=${show}`, status === "passed" ? "Marked as passed." : "Sent back with your feedback.");
 }
