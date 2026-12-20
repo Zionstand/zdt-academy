@@ -15,7 +15,7 @@ const wrap = (inner) => `<section class="section"><div class="wrap">${inner}</di
 const int = (v, d = 0) => { const n = parseInt(String(v ?? ""), 10); return Number.isFinite(n) ? n : d; };
 const PROVIDER = "Anthropic (the company that makes Claude)";
 
-async function sha(s) {
+export async function sha(s) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(s)));
   return [...new Uint8Array(d)].slice(0, 12).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -93,7 +93,9 @@ export async function feedbackPost(env, ctx, slug, moduleId, f) {
   const here = `/learn/${slug}/m/${moduleId}`;
   const c = await env.DB.prepare("SELECT * FROM courses WHERE slug = ?").bind(slug).first();
   const m = c ? await env.DB.prepare("SELECT * FROM modules WHERE id = ? AND course_id = ?").bind(moduleId, c.id).first() : null;
-  if (!c || !m || !m.assignment_md || !(await enrolled(env, ctx.session, c.id))) return notFound(ctx);
+  const isStaff = ctx.session.user.role !== "student";
+  // Same boundary as the checkpoint page: a draft course is closed to learners, so nothing is sent from it.
+  if (!c || (c.status !== "published" && !isStaff) || !m || !m.assignment_md || !(await enrolled(env, ctx.session, c.id))) return notFound(ctx);
   const uid = ctx.session.user.id;
   const sub = await env.DB.prepare("SELECT * FROM submissions WHERE user_id = ? AND module_id = ?").bind(uid, m.id).first();
   if (!sub || !(sub.body_md || "").trim()) return back(here, "", "Submit a written answer first, then ask for feedback.");
@@ -105,7 +107,7 @@ export async function feedbackPost(env, ctx, slug, moduleId, f) {
   const hash = await sha(sub.body_md);
   const prev = await latestFeedback(env, sub.id);
   if (prev && prev.body_hash === hash) return back(here, "You already have feedback on this version of your answer. Change your answer to ask again.");
-  const prompt = `Course: ${AI.clip(c.title, 200)}\nModule: ${AI.clip(m.title, 200)}\n\n${AI.fence("assignment_brief", AI.clip(m.assignment_md, 8000))}\n\n${AI.fence("rubric", m.rubric_md ? AI.clip(m.rubric_md, 6000) : "(none given: derive fair criteria from the brief)")}\n\n${AI.fence("learner_answer", AI.clip(sub.body_md, 20000))}${sub.link ? `\n\nThe learner also linked to: ${AI.clip(sub.link, 300)} (you cannot open it).` : ""}\n\nGive your practice feedback.`;
+  const prompt = `Course: ${AI.clip(c.title, 200)}\nModule: ${AI.clip(m.title, 200)}\n\n${AI.fence("assignment_brief", AI.clip(m.assignment_md, 8000))}\n\n${AI.fence("rubric", m.rubric_md ? AI.clip(m.rubric_md, 6000) : "(none given: derive fair criteria from the brief)")}\n\n${AI.fence("learner_answer", AI.clip(sub.body_md, 20000))}${sub.link ? "\n\nThe learner also attached a link to their work. You cannot see it, so judge only the written answer." : ""}\n\nGive your practice feedback.`;
   const r = await AI.runAI(env, { feature: "feedback", userId: uid, system: FEEDBACK_SYSTEM, prompt, schema: FEEDBACK_SCHEMA, validate: cleanFeedback });
   if (!r.ok) return back(here, "", r.message);
   await env.DB.prepare("INSERT INTO ai_feedback (submission_id, user_id, body_hash, result_json, model) VALUES (?, ?, ?, ?, ?)").bind(sub.id, uid, hash, JSON.stringify(r.data), r.model).run();
@@ -132,7 +134,7 @@ function cleanQuiz(d) {
   const qs = d.questions.filter((q) => q && typeof q.prompt === "string" && Array.isArray(q.options) && q.options.length >= 2 && q.options.length <= 6
     && q.options.every((o) => typeof o === "string" && o.trim()) && Number.isInteger(q.correct) && q.correct >= 0 && q.correct < q.options.length)
     .slice(0, QUIZ_N).map((q) => ({ prompt: AI.clip(q.prompt, 500), options: q.options.map((o) => AI.clip(o, 300)), correct: q.correct, explanation: AI.clip(q.explanation, 600) }));
-  return qs.length >= 3 ? { questions: qs } : null;
+  return qs.length === QUIZ_N ? { questions: qs } : null;
 }
 
 async function loadLesson(env, ctx, slug, lessonId) {

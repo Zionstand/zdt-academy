@@ -383,7 +383,8 @@ test("10. AI helpers: practice quiz, advisory feedback with consent, limits, spe
   assert.equal(aiReqs.length, n0);
 
   // provider failure: friendly message, logged as failed, nothing stored
-  await post("/learn/assign/m/3/assignment", { _csrf: tc, body_md: "Second version of my answer, now with the prompt.", link: "" }, { cookie: cy });
+  await post("/learn/assign/m/3/assignment", { _csrf: tc, body_md: "Second version of my answer, now with the prompt.", link: "https://docs.example/private?key=SECRET" }, { cookie: cy });
+  assert.match(await (await get("/admin/reviews", admin)).text(), /for an earlier version of the answer/, "staff see the notes are stale");
   aiMode = "fail";
   r = await post("/learn/assign/m/3/ai-feedback", { _csrf: tc }, { cookie: cy });
   aiMode = "ok";
@@ -398,6 +399,12 @@ test("10. AI helpers: practice quiz, advisory feedback with consent, limits, spe
   assert.equal(aiReqs.length, n0, "over the cap: no call");
   assert.match(decodeURIComponent(r.headers.get("set-cookie") || ""), /reached its limit/);
   sql("DELETE FROM ai_usage WHERE model = 'x'");
+  // a course back in draft is closed to learners: nothing is sent from it
+  sql("UPDATE courses SET status = 'draft' WHERE id = 4");
+  n0 = aiReqs.length;
+  r = await post("/learn/assign/m/3/ai-feedback", { _csrf: tc }, { cookie: cy });
+  assert.equal(r.status, 404); assert.equal(aiReqs.length, n0);
+  sql("UPDATE courses SET status = 'published' WHERE id = 4");
 
   // admin page and pause switch (admins only)
   const ap = await (await get("/admin/ai", admin)).text();
@@ -426,5 +433,7 @@ test("10. AI helpers: practice quiz, advisory feedback with consent, limits, spe
   const seen = sentMail.slice(m0).map((x) => `${x.to} | ${x.subject} | ${/FAKENUDGE/.test(x.html || "")}`).join("\n");
   assert.ok(email, `the reminder reached the mail API:\n${seen}`);
   assert.ok(email.html.includes("FAKENUDGE"), `the email carries the line:\n${seen}\n${sql(`SELECT feature, status, error FROM ai_usage WHERE feature = 'nudge'`).map((r) => JSON.stringify(r)).join("\n")}`);
-  assert.ok(email.html.indexOf("Hi Dee") < email.html.indexOf("FAKENUDGE"), "after the greeting");
+  assert.ok(email.html.indexOf("Hi Dee") >= 0 && email.html.indexOf("Hi Dee") < email.html.indexOf("FAKENUDGE"), "after the greeting");
+  // the link to a learner's work is never sent, only the fact that there is one
+  assert.ok(!JSON.stringify(aiReqs).includes("https://docs.example/private"), "work link not sent");
 });

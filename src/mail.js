@@ -188,7 +188,8 @@ export async function compose(env, key, user, vars = {}, tpl = null) {
   const raw = new Set(["link", "message", "feedback", "plan", "deadline_line", "guide", "next_link"]); // built by code, never from learner input
   const subject = fill(t.subject, v).slice(0, 200) || "Zionstand Academy";
   // An AI-written personal line (reminders only) goes after the greeting, unless the template places {{personal}} itself.
-  const body = v.personal && !/\{\{\s*personal\s*\}\}/.test(t.body) ? String(t.body).replace(/^(.*?\n\n)/s, "$1{{personal}}\n\n") : t.body;
+  const tb = String(t.body || "");
+  const body = !v.personal || /\{\{\s*personal\s*\}\}/.test(tb) ? tb : tb.includes("\n\n") ? tb.replace(/^(.*?\n\n)/s, "$1{{personal}}\n\n") : `${tb}\n\n{{personal}}`;
   const md = fill(body, v, raw);
   const off = t.kind === "reminder" ? await unsubLink(env, user) : "";
   const footer = `Zionstand Academy &middot; <a href="${esc(siteUrl(env))}" style="color:#65635c">${esc(siteUrl(env).replace(/^https:\/\//, ""))}</a>${off ? `<br>You get these because you are learning with us. <a href="${esc(off)}" style="color:#65635c">Stop reminders</a> or change it on your <a href="${esc(siteUrl(env))}/account" style="color:#65635c">account page</a>.` : ""}`;
@@ -281,7 +282,8 @@ export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}
   const recent = new Set((await env.DB.prepare("SELECT DISTINCT user_id FROM email_log WHERE template IN ('next_lesson','comeback','ai7_reminder','ai7_finish_by','ai7_midway') AND status = 'sent' AND created_at > datetime('now', '-20 hours')").all()).results.map((r) => r.user_id));
   let sent = 0, checked = 0, fails = 0, aiLines = 0;
   const ai = aiConfig(env).nudges && (await aiAvailable(env).catch(() => false));
-  const aiMax = aiConfig(env).nudgesPerRun;
+  const aiMax = aiConfig(env).nudgesPerRun, aiUntil = Date.now() + 4 * 60e3; // AI lines only in the first 4 minutes of a run
+  const enabledTpl = new Map();
   for (const r of results) {
     if (sent >= limit) break;
     if (fails >= 3) break; // the provider is refusing (for example a daily limit): stop, tomorrow's run retries
@@ -298,10 +300,18 @@ export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}
     const vars = { course: r.title, lesson: step.title, minutes: step.minutes, percent: step.percent, done: step.done, total: step.total, link: step.link };
     const dedupe = `${key}:${r.user_id}:${r.course_id}:${step.ref}`;
     // A personal line from the AI, written from progress numbers only. Any failure or limit: the email goes without it.
-    if (ai && aiLines < aiMax && !(await env.DB.prepare("SELECT 1 FROM email_log WHERE dedupe = ?").bind(dedupe).first())) {
-      const q = await env.DB.prepare("SELECT a.score, a.total, m.pass_mark FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE a.user_id = ? AND m.course_id = ? AND a.total > 0 ORDER BY a.id DESC LIMIT 1").bind(r.user_id, r.course_id).first();
-      aiLines++;
-      vars.personal = await nudgeLine(env, { kind: key, course: r.title, lesson: step.title, minutes: step.minutes, done: step.done, total: step.total, daysAway: Math.max(1, Math.round(hours / 24)), quiz: q ? { pct: Math.round((q.score / q.total) * 100), pass: q.pass_mark } : null }).catch(() => "");
+    // Only for an email that will really go: template on, learner still opted in now, not already sent.
+    if (ai && aiLines < aiMax && Date.now() < aiUntil) {
+      try {
+        const tk = planKey || key;
+        if (!enabledTpl.has(tk)) enabledTpl.set(tk, (await loadTemplate(env, tk))?.enabled === true);
+        const now = await env.DB.prepare("SELECT email_opt_out FROM users WHERE id = ?").bind(r.user_id).first();
+        if (enabledTpl.get(tk) && now && !now.email_opt_out && !(await env.DB.prepare("SELECT 1 FROM email_log WHERE dedupe = ?").bind(dedupe).first())) {
+          const q = await env.DB.prepare("SELECT a.score, a.total, m.pass_mark FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE a.user_id = ? AND m.course_id = ? AND a.total > 0 ORDER BY a.id DESC LIMIT 1").bind(r.user_id, r.course_id).first();
+          aiLines++;
+          vars.personal = await nudgeLine(env, { kind: key, course: r.title, lesson: step.title, minutes: step.minutes, done: step.done, total: step.total, daysAway: Math.max(1, Math.round(hours / 24)), quiz: q ? { pct: Math.round((q.score / q.total) * 100), pass: q.pass_mark } : null });
+        }
+      } catch (e) { console.error("nudge line skipped", e?.message); vars.personal = ""; }
     }
     // The plan course gets its own wording; the dedupe key stays next_lesson so switching never double-sends.
     const res = await sendTemplate(env, planKey || key, user, planKey ? { ...vars, ...reminderExtras(env, step) } : vars, { dedupe });
