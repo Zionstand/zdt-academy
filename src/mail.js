@@ -298,26 +298,32 @@ export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}
     const user = { id: r.user_id, email: r.email, name: r.name, email_token: r.email_token, email_opt_out: r.email_opt_out };
     const vars = { course: r.title, lesson: step.title, minutes: step.minutes, percent: step.percent, done: step.done, total: step.total, link: step.link };
     const dedupe = `${key}:${r.user_id}:${r.course_id}:${step.ref}`;
+    // Fresh state for this learner, read just before their email (the batch was selected earlier, and AI calls
+    // for learners ahead of them take seconds): still opted in, still enrolled in a published course.
+    const current = async () => env.DB.prepare(`SELECT u.email_opt_out FROM users u JOIN enrollments e ON e.user_id = u.id
+      JOIN courses c ON c.id = e.course_id WHERE u.id = ? AND e.course_id = ? AND c.status = 'published'`).bind(r.user_id, r.course_id).first();
+    let fresh;
+    try { fresh = await current(); } catch (e) { console.error("reminder skipped, recheck failed", e?.message); continue; }
+    if (!fresh || fresh.email_opt_out) continue;
     // A personal line from the AI, written from progress numbers only. Any failure or limit: the email goes without it.
-    // Only for an email that will really go: template on, learner still opted in now, not already sent.
+    // Only for an email that will really go: template on, not already sent.
     if (ai && aiLines < aiMax && Date.now() < aiUntil) {
       try {
         const tk = planKey || key;
-        // Checked fresh for every learner in one read (no caching, a failed read skips the line): template on,
-        // learner still opted in, this email not already sent.
+        // Checked fresh for every learner (no caching; a failed read skips the line).
         const ok = await env.DB.prepare(`SELECT
             COALESCE((SELECT enabled FROM email_templates WHERE key = ?), 1) AS tpl_on,
-            (SELECT email_opt_out FROM users WHERE id = ?) AS opted_out,
-            EXISTS (SELECT 1 FROM email_log WHERE dedupe = ?) AS done`).bind(tk, r.user_id, dedupe).first();
-        if (TEMPLATES[tk] && ok && ok.tpl_on === 1 && ok.opted_out === 0 && !ok.done) {
+            EXISTS (SELECT 1 FROM email_log WHERE dedupe = ?) AS done`).bind(tk, dedupe).first();
+        if (TEMPLATES[tk] && ok && ok.tpl_on === 1 && !ok.done) {
           const q = await env.DB.prepare("SELECT a.score, a.total, m.pass_mark FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE a.user_id = ? AND m.course_id = ? AND a.total > 0 ORDER BY a.id DESC LIMIT 1").bind(r.user_id, r.course_id).first();
           aiLines++;
           vars.personal = await nudgeLine(env, { kind: key, course: r.title, lesson: step.title, minutes: step.minutes, done: step.done, total: step.total, daysAway: Math.max(1, Math.round(hours / 24)), quiz: q ? { pct: Math.round((q.score / q.total) * 100), pass: q.pass_mark } : null });
-          // The AI call takes seconds: pick up an opt-out made meanwhile, so sendTemplate skips the email.
-          const after = await env.DB.prepare("SELECT email_opt_out FROM users WHERE id = ?").bind(r.user_id).first();
-          if (after) user.email_opt_out = after.email_opt_out;
         }
       } catch (e) { console.error("nudge line skipped", e?.message); vars.personal = ""; }
+      // The AI call takes seconds: read again, and skip the email if the learner opted out or left meanwhile.
+      let after;
+      try { after = await current(); } catch (e) { console.error("reminder skipped, recheck failed", e?.message); continue; }
+      if (!after || after.email_opt_out) continue;
     }
     // The plan course gets its own wording; the dedupe key stays next_lesson so switching never double-sends.
     const res = await sendTemplate(env, planKey || key, user, planKey ? { ...vars, ...reminderExtras(env, step) } : vars, { dedupe });
