@@ -3,6 +3,10 @@
 // Every inline script carries the per-request nonce; there is no 'unsafe-inline' for scripts.
 import { esc } from "../../shared/html.js";
 import { ASSET_V } from "./asset-version.js";
+import { OG_DEFAULT } from "./images.js";
+
+// Public pages without their own share data still get a title, description and the academy share card.
+const ORIGIN = "https://academy.zionstand.com";
 import { MARK, ARROW } from "./art.js";
 import { LAUNCH, WORKSHOP, workshopOn } from "../catalog.js";
 
@@ -15,7 +19,8 @@ const BOOT = "(function(){var h=document.documentElement;h.className=h.className
 
 export function head({ title, desc, robots, og, n, extraCss }) {
   return `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>${esc(title)}</title><meta name="description" content="${esc(desc)}">${robots ? `<meta name="robots" content="${robots}">` : ""}<meta name="theme-color" content="#151512">`
-    + (og ? `<meta property="og:type" content="website"><meta property="og:site_name" content="Zionstand Academy"><meta property="og:title" content="${esc(og.title)}"><meta property="og:description" content="${esc(og.desc)}"><meta property="og:url" content="${esc(og.url)}"><meta property="og:image" content="${esc(og.image || "https://zionstand.com/assets/brand/logo.png")}">` : "")
+    + (og ? `<meta property="og:type" content="website"><meta property="og:site_name" content="Zionstand Academy"><meta property="og:title" content="${esc(og.title)}"><meta property="og:description" content="${esc(og.desc)}"><meta property="og:url" content="${esc(og.url)}"><meta property="og:image" content="${esc(og.image || ORIGIN + OG_DEFAULT)}">`
+      : !robots ? `<meta property="og:type" content="website"><meta property="og:site_name" content="Zionstand Academy"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:image" content="${ORIGIN + OG_DEFAULT}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Zionstand Academy: practical digital skills for work"><meta name="twitter:card" content="summary_large_image">` : "")
     + `<link rel="icon" href="https://zionstand.com/assets/brand/icon.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">`
     + CSS_FILES.map((f) => `<link rel="stylesheet" href="${asset(f + ".css")}">`).join("")
     + `<script nonce="${n}">${BOOT}</script><script src="${asset("app.js")}" nonce="${n}" defer></script><script src="${asset("motion.js")}" nonce="${n}" defer></script>`
