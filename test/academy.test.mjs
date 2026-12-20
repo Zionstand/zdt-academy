@@ -420,7 +420,11 @@ test("10. AI helpers: practice quiz, advisory feedback with consent, limits, spe
   assert.ok(nreq, "a nudge line was requested");
   assert.equal(nreq.body.model, "claude-haiku-5-5");
   assert.ok(!JSON.stringify(nreq.body).includes("Dee") && !JSON.stringify(nreq.body).includes("dee@x.io"), "no name or email sent");
-  const email = sentMail.slice(m0).find((x) => (x.to || []).includes("dee@x.io"));
-  assert.ok(email && email.html.includes("FAKENUDGE"), "the email carries the line");
+  const reminder = () => sentMail.slice(m0).find((x) => (x.to || []).includes("dee@x.io") && /next lesson/i.test(x.subject || ""));
+  for (let i = 0; i < 40 && !reminder(); i++) await new Promise((res) => setTimeout(res, 250));
+  const email = reminder();
+  const seen = sentMail.slice(m0).map((x) => `${x.to} | ${x.subject} | ${/FAKENUDGE/.test(x.html || "")}`).join("\n");
+  assert.ok(email, `the reminder reached the mail API:\n${seen}`);
+  assert.ok(email.html.includes("FAKENUDGE"), `the email carries the line:\n${seen}\n${sql(`SELECT feature, status, error FROM ai_usage WHERE feature = 'nudge'`).map((r) => JSON.stringify(r)).join("\n")}`);
   assert.ok(email.html.indexOf("Hi Dee") < email.html.indexOf("FAKENUDGE"), "after the greeting");
 });
