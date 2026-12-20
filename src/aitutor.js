@@ -15,6 +15,9 @@ const wrap = (inner) => `<section class="section"><div class="wrap">${inner}</di
 const int = (v, d = 0) => { const n = parseInt(String(v ?? ""), 10); return Number.isFinite(n) ? n : d; };
 const PROVIDER = "Anthropic (the company that makes Claude)";
 
+// Feedback belongs to one answer judged against one brief and marking guide; a change to any of them makes it stale.
+export const versionHash = (sub, m) => sha(JSON.stringify([sub.body_md || "", m.assignment_md || "", m.rubric_md || ""]));
+
 export async function sha(s) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(s)));
   return [...new Uint8Array(d)].slice(0, 12).map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -66,7 +69,7 @@ const OVERALL_LABEL = { strong: "Strong answer", good: "Good, with a few gaps", 
 const RATING_LABEL = { met: ["&#10003;", "Met", "var(--ok)"], partly: ["&#9680;", "Partly", "var(--muted)"], not_yet: ["&#9675;", "Not yet", "var(--bad)"] };
 export function feedbackHtml(fb, { stale = false, staff = false } = {}) {
   const r = fb.result;
-  return `<div class="card" style="margin:12px 0;border-left:4px solid var(--crimson)"><p class="small muted" style="margin-bottom:6px">${staff ? "AI practice notes (advisory, the learner sees these)" : "AI practice feedback"} &middot; ${esc(String(fb.created_at).slice(0, 16))}${stale ? " &middot; for an earlier version of the answer" : ""}</p>
+  return `<div class="card" style="margin:12px 0;border-left:4px solid var(--crimson)"><p class="small muted" style="margin-bottom:6px">${staff ? "AI practice notes (advisory, the learner sees these)" : "AI practice feedback"} &middot; ${esc(String(fb.created_at).slice(0, 16))}${stale ? " &middot; for an earlier version of the answer or marking guide" : ""}</p>
 <p><b>${esc(OVERALL_LABEL[r.overall] || "")}</b></p><p>${esc(r.summary)}</p>
 ${r.criteria.length ? `<ul style="list-style:none;padding:0;margin:10px 0">${r.criteria.map((c) => { const [ic, lab, col] = RATING_LABEL[c.rating]; return `<li style="padding:6px 0;border-top:1px solid var(--hair)"><span style="color:${col}">${ic} ${lab}</span> &middot; <b>${esc(c.criterion)}</b><div class="small">${esc(c.comment)}</div></li>`; }).join("")}</ul>` : ""}
 ${r.next_steps.length ? `<p class="small" style="margin-top:8px"><b>Try next</b></p><ul class="small">${r.next_steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
@@ -76,7 +79,7 @@ ${staff ? "" : `<p class="small muted" style="margin-top:10px">This is practice 
 // The block shown under the assignment form on the checkpoint page.
 export async function feedbackPanel(env, ctx, slug, m, sub) {
   if (!sub || !(sub.body_md || "").trim()) return "";
-  const hash = await sha(sub.body_md);
+  const hash = await versionHash(sub, m);
   const [fb, on] = await Promise.all([latestFeedback(env, sub.id, hash), AI.aiAvailable(env)]);
   const stale = fb && fb.body_hash !== hash;
   let form = "";
@@ -106,7 +109,7 @@ export async function feedbackPost(env, ctx, slug, moduleId, f) {
     await env.DB.prepare("UPDATE users SET ai_consent_at = datetime('now') WHERE id = ? AND ai_consent_at IS NULL").bind(uid).run();
     await audit(env, uid, "ai_consent", "assignment feedback");
   }
-  const hash = await sha(sub.body_md);
+  const hash = await versionHash(sub, m);
   const prev = await latestFeedback(env, sub.id, hash);
   if (prev && prev.body_hash === hash) return back(here, "You already have feedback on this version of your answer. Change your answer to ask again.");
   const prompt = `Course: ${AI.clip(c.title, 200)}\nModule: ${AI.clip(m.title, 200)}\n\n${AI.fence("assignment_brief", AI.clip(m.assignment_md, 8000))}\n\n${AI.fence("rubric", m.rubric_md ? AI.clip(m.rubric_md, 6000) : "(none given: derive fair criteria from the brief)")}\n\n${AI.fence("learner_answer", AI.clip(sub.body_md, 20000))}${sub.link ? "\n\nThe learner also attached a link to their work. You cannot see it, so judge only the written answer." : ""}\n\nGive your practice feedback.`;
