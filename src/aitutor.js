@@ -112,7 +112,7 @@ export async function feedbackPost(env, ctx, slug, moduleId, f) {
   const hash = await versionHash(sub, m);
   const prev = await latestFeedback(env, sub.id, hash);
   if (prev && prev.body_hash === hash) return back(here, "You already have feedback on this version of your answer. Change your answer to ask again.");
-  const prompt = `Course: ${AI.clip(c.title, 200)}\nModule: ${AI.clip(m.title, 200)}\n\n${AI.fence("assignment_brief", AI.clip(m.assignment_md, 8000))}\n\n${AI.fence("rubric", m.rubric_md ? AI.clip(m.rubric_md, 6000) : "(none given: derive fair criteria from the brief)")}\n\n${AI.fence("learner_answer", AI.clip(sub.body_md, 20000))}${sub.link ? "\n\nThe learner also attached a link to their work. You cannot see it, so judge only the written answer." : ""}\n\nGive your practice feedback.`;
+  const prompt = `Course: ${AI.clip(c.title, 200)}\nModule: ${AI.clip(m.title, 200)}\n\n${AI.fence("assignment_brief", AI.clip(m.assignment_md, 20000))}\n\n${AI.fence("rubric", m.rubric_md ? AI.clip(m.rubric_md, 6000) : "(none given: derive fair criteria from the brief)")}\n\n${AI.fence("learner_answer", AI.clip(sub.body_md, 20000))}${sub.link ? "\n\nThe learner also attached a link to their work. You cannot see it, so judge only the written answer." : ""}\n\nGive your practice feedback.`;
   const r = await AI.runAI(env, { feature: "feedback", userId: uid, system: FEEDBACK_SYSTEM, prompt, schema: FEEDBACK_SCHEMA, validate: cleanFeedback });
   if (!r.ok) return back(here, "", r.message);
   await env.DB.prepare("INSERT INTO ai_feedback (submission_id, user_id, body_hash, result_json, model) VALUES (?, ?, ?, ?, ?)").bind(sub.id, uid, hash, JSON.stringify(r.data), r.model).run();

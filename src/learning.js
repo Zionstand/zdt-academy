@@ -210,10 +210,12 @@ export async function moduleCheckpointSave(env, ctx, f) {
   if (!m) return notFound(ctx);
   const parsed = parseQuiz(f.get("quiz"));
   if (parsed.error) return back(here, "", parsed.error + " Nothing was saved.");
+  // A form from before the marking guide existed has no rubric_md field: keep the saved guide then.
+  const hasRubric = f.has("rubric_md");
   const rubric = String(f.get("rubric_md") || "").replace(/\r\n?/g, "\n").trim();
   if (rubric.length > 6000) return back(here, "", `The marking guide is ${rubric.length} characters; the limit is 6,000. Nothing was saved.`);
   const stmts = [
-    env.DB.prepare("UPDATE modules SET assignment_md = ?, rubric_md = ?, pass_mark = ? WHERE id = ?").bind(String(f.get("assignment_md") || "").trim().slice(0, 20000), rubric, Math.min(100, Math.max(0, int(f.get("pass_mark"), 70))), id),
+    env.DB.prepare("UPDATE modules SET assignment_md = ?, rubric_md = CASE WHEN ? THEN ? ELSE rubric_md END, pass_mark = ? WHERE id = ?").bind(String(f.get("assignment_md") || "").trim().slice(0, 20000), hasRubric ? 1 : 0, rubric, Math.min(100, Math.max(0, int(f.get("pass_mark"), 70))), id),
     env.DB.prepare("DELETE FROM quiz_questions WHERE module_id = ?").bind(id),
     ...parsed.questions.map((q, i) => env.DB.prepare("INSERT INTO quiz_questions (module_id, position, prompt, options_json, correct, explanation) VALUES (?, ?, ?, ?, ?, ?)").bind(id, i + 1, q.prompt, JSON.stringify(q.options), q.correct, q.explanation)),
   ];

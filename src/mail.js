@@ -313,6 +313,9 @@ export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}
           const q = await env.DB.prepare("SELECT a.score, a.total, m.pass_mark FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE a.user_id = ? AND m.course_id = ? AND a.total > 0 ORDER BY a.id DESC LIMIT 1").bind(r.user_id, r.course_id).first();
           aiLines++;
           vars.personal = await nudgeLine(env, { kind: key, course: r.title, lesson: step.title, minutes: step.minutes, done: step.done, total: step.total, daysAway: Math.max(1, Math.round(hours / 24)), quiz: q ? { pct: Math.round((q.score / q.total) * 100), pass: q.pass_mark } : null });
+          // The AI call takes seconds: pick up an opt-out made meanwhile, so sendTemplate skips the email.
+          const after = await env.DB.prepare("SELECT email_opt_out FROM users WHERE id = ?").bind(r.user_id).first();
+          if (after) user.email_opt_out = after.email_opt_out;
         }
       } catch (e) { console.error("nudge line skipped", e?.message); vars.personal = ""; }
     }
