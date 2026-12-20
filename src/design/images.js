@@ -32,8 +32,8 @@ const url = (name, w, ext) => `/assets/img/${name}-${w}.${ext}?v=${ASSET_V}`;
 //   eager: true only for the image that is the page's largest above-the-fold paint (gets fetchpriority=high).
 //   alt:   "" for purely decorative use (behind text that already says it all); defaults to the registry alt.
 export function picture(name, { cls = "", sizes = "100vw", eager = false, alt } = {}) {
+  if (!Object.hasOwn(IMAGES, name)) return "";
   const im = IMAGES[name];
-  if (!im) return "";
   const set = (ext) => im.w.map((w) => `${url(name, w, ext)} ${w}w`).join(", ");
   const fallback = im.w[Math.min(1, im.w.length - 1)];
   const width = im.w[im.w.length - 1], height = Math.round((width * im.ratio[1]) / im.ratio[0]);

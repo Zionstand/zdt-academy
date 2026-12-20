@@ -53,4 +53,5 @@ test("picture() sets dimensions, lazy loading and alt", () => {
   assert.doesNotMatch(hero, /loading=/);
   assert.match(hero, /alt=""/);
   assert.equal(picture("no-such-image"), "");
+  for (const n of ["toString", "constructor", "__proto__", "", undefined]) assert.equal(picture(n), "");
 });
