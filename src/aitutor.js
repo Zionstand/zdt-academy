@@ -55,8 +55,9 @@ function cleanFeedback(d) {
   return { overall: d.overall, summary: AI.clip(d.summary, 1200), criteria, next_steps: d.next_steps.filter((s) => typeof s === "string" && s.trim()).slice(0, 3).map((s) => AI.clip(s, 400)) };
 }
 
-export async function latestFeedback(env, submissionId) {
-  const r = await env.DB.prepare("SELECT * FROM ai_feedback WHERE submission_id = ? ORDER BY id DESC LIMIT 1").bind(submissionId).first();
+// The feedback for this version of the answer when there is one, otherwise the newest.
+export async function latestFeedback(env, submissionId, hash = "") {
+  const r = await env.DB.prepare("SELECT * FROM ai_feedback WHERE submission_id = ? ORDER BY (body_hash = ?) DESC, id DESC LIMIT 1").bind(submissionId, hash).first();
   if (!r) return null;
   try { return { ...r, result: JSON.parse(r.result_json) }; } catch { return null; }
 }
@@ -75,8 +76,9 @@ ${staff ? "" : `<p class="small muted" style="margin-top:10px">This is practice 
 // The block shown under the assignment form on the checkpoint page.
 export async function feedbackPanel(env, ctx, slug, m, sub) {
   if (!sub || !(sub.body_md || "").trim()) return "";
-  const [fb, on] = await Promise.all([latestFeedback(env, sub.id), AI.aiAvailable(env)]);
-  const stale = fb && fb.body_hash !== (await sha(sub.body_md));
+  const hash = await sha(sub.body_md);
+  const [fb, on] = await Promise.all([latestFeedback(env, sub.id, hash), AI.aiAvailable(env)]);
+  const stale = fb && fb.body_hash !== hash;
   let form = "";
   if (on && (!fb || stale)) {
     const left = await AI.leftToday(env, ctx.session.user.id, "feedback");
@@ -105,7 +107,7 @@ export async function feedbackPost(env, ctx, slug, moduleId, f) {
     await audit(env, uid, "ai_consent", "assignment feedback");
   }
   const hash = await sha(sub.body_md);
-  const prev = await latestFeedback(env, sub.id);
+  const prev = await latestFeedback(env, sub.id, hash);
   if (prev && prev.body_hash === hash) return back(here, "You already have feedback on this version of your answer. Change your answer to ask again.");
   const prompt = `Course: ${AI.clip(c.title, 200)}\nModule: ${AI.clip(m.title, 200)}\n\n${AI.fence("assignment_brief", AI.clip(m.assignment_md, 8000))}\n\n${AI.fence("rubric", m.rubric_md ? AI.clip(m.rubric_md, 6000) : "(none given: derive fair criteria from the brief)")}\n\n${AI.fence("learner_answer", AI.clip(sub.body_md, 20000))}${sub.link ? "\n\nThe learner also attached a link to their work. You cannot see it, so judge only the written answer." : ""}\n\nGive your practice feedback.`;
   const r = await AI.runAI(env, { feature: "feedback", userId: uid, system: FEEDBACK_SYSTEM, prompt, schema: FEEDBACK_SCHEMA, validate: cleanFeedback });
@@ -157,7 +159,8 @@ export async function practicePage(env, ctx, slug, lessonId, url) {
   if (!x) return ctx.session ? notFound(ctx) : redirect(`/login?next=${encodeURIComponent(url.pathname)}`);
   const { c, l } = x, uid = ctx.session.user.id;
   const [set, on, left] = await Promise.all([
-    env.DB.prepare("SELECT * FROM ai_practice WHERE user_id = ? AND lesson_id = ? ORDER BY id DESC LIMIT 1").bind(uid, l.id).first(),
+    // The set named in ?set= (the one just made or marked), else the newest.
+    env.DB.prepare("SELECT * FROM ai_practice WHERE user_id = ? AND lesson_id = ? ORDER BY (id = ?) DESC, id DESC LIMIT 1").bind(uid, l.id, int(url.searchParams.get("set"), 0)).first(),
     AI.aiAvailable(env), AI.leftToday(env, uid, "quiz"),
   ]);
   const base = `/learn/${esc(slug)}/${l.id}/practice`;
@@ -186,8 +189,8 @@ export async function practiceNew(env, ctx, slug, lessonId) {
   const prompt = `Course: ${AI.clip(c.title, 200)}\n\n${AI.fence("lesson", AI.clip(text, 40000))}\n\nWrite the practice quiz.`;
   const r = await AI.runAI(env, { feature: "quiz", userId: ctx.session.user.id, system: QUIZ_SYSTEM, prompt, schema: QUIZ_SCHEMA, validate: cleanQuiz });
   if (!r.ok) return back(here, "", r.message);
-  await env.DB.prepare("INSERT INTO ai_practice (user_id, lesson_id, questions_json, total) VALUES (?, ?, ?, ?)").bind(ctx.session.user.id, l.id, JSON.stringify(r.data.questions), r.data.questions.length).run();
-  return redirect(here);
+  const ins = await env.DB.prepare("INSERT INTO ai_practice (user_id, lesson_id, questions_json, total) VALUES (?, ?, ?, ?) RETURNING id").bind(ctx.session.user.id, l.id, JSON.stringify(r.data.questions), r.data.questions.length).first();
+  return redirect(`${here}?set=${ins.id}`);
 }
 
 export async function practiceAnswer(env, ctx, slug, lessonId, setId, f) {
@@ -196,12 +199,12 @@ export async function practiceAnswer(env, ctx, slug, lessonId, setId, f) {
   const here = `/learn/${slug}/${x.l.id}/practice`;
   const set = await env.DB.prepare("SELECT * FROM ai_practice WHERE id = ? AND user_id = ? AND lesson_id = ?").bind(setId, ctx.session.user.id, x.l.id).first();
   if (!set) return notFound(ctx);
-  if (set.answers_json) return redirect(here);
+  if (set.answers_json) return redirect(`${here}?set=${set.id}`);
   const qs = JSON.parse(set.questions_json);
   const ans = qs.map((_, i) => int(f.get(`q${i}`), -1));
   const score = qs.reduce((n, q, i) => n + (ans[i] === q.correct ? 1 : 0), 0);
   await env.DB.prepare("UPDATE ai_practice SET answers_json = ?, score = ?, answered_at = datetime('now') WHERE id = ? AND answers_json = ''").bind(JSON.stringify(ans), score, set.id).run();
-  return redirect(here);
+  return redirect(`${here}?set=${set.id}`);
 }
 
 // =====================================================================

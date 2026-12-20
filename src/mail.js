@@ -283,7 +283,6 @@ export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}
   let sent = 0, checked = 0, fails = 0, aiLines = 0;
   const ai = aiConfig(env).nudges && (await aiAvailable(env).catch(() => false));
   const aiMax = aiConfig(env).nudgesPerRun, aiUntil = Date.now() + 4 * 60e3; // AI lines only in the first 4 minutes of a run
-  const enabledTpl = new Map();
   for (const r of results) {
     if (sent >= limit) break;
     if (fails >= 3) break; // the provider is refusing (for example a daily limit): stop, tomorrow's run retries
@@ -304,9 +303,13 @@ export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}
     if (ai && aiLines < aiMax && Date.now() < aiUntil) {
       try {
         const tk = planKey || key;
-        if (!enabledTpl.has(tk)) enabledTpl.set(tk, (await loadTemplate(env, tk))?.enabled === true);
-        const now = await env.DB.prepare("SELECT email_opt_out FROM users WHERE id = ?").bind(r.user_id).first();
-        if (enabledTpl.get(tk) && now && !now.email_opt_out && !(await env.DB.prepare("SELECT 1 FROM email_log WHERE dedupe = ?").bind(dedupe).first())) {
+        // Checked fresh for every learner in one read (no caching, a failed read skips the line): template on,
+        // learner still opted in, this email not already sent.
+        const ok = await env.DB.prepare(`SELECT
+            COALESCE((SELECT enabled FROM email_templates WHERE key = ?), 1) AS tpl_on,
+            (SELECT email_opt_out FROM users WHERE id = ?) AS opted_out,
+            EXISTS (SELECT 1 FROM email_log WHERE dedupe = ?) AS done`).bind(tk, r.user_id, dedupe).first();
+        if (TEMPLATES[tk] && ok && ok.tpl_on === 1 && ok.opted_out === 0 && !ok.done) {
           const q = await env.DB.prepare("SELECT a.score, a.total, m.pass_mark FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE a.user_id = ? AND m.course_id = ? AND a.total > 0 ORDER BY a.id DESC LIMIT 1").bind(r.user_id, r.course_id).first();
           aiLines++;
           vars.personal = await nudgeLine(env, { kind: key, course: r.title, lesson: step.title, minutes: step.minutes, done: step.done, total: step.total, daysAway: Math.max(1, Math.round(hours / 24)), quiz: q ? { pct: Math.round((q.score / q.total) * 100), pass: q.pass_mark } : null });

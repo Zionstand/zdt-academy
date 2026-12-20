@@ -96,7 +96,9 @@ export async function runAI(env, { feature, userId = null, system, prompt, schem
     // model's price or, where a fallback model may also run, the dearer fallback price.
     const inEst = Math.ceil((system.length + prompt.length + JSON.stringify(schema).length) / 2) + 1000;
     const p0 = priceOf(model), price = f.fallback ? [Math.max(p0[0], FALLBACK_PRICE[0]), Math.max(p0[1], FALLBACK_PRICE[1])] : p0;
-    const reserve = (inEst * price[0] + f.maxTokens * price[1]) / 1e6;
+    // A fallback call can bill two hops (the declined one and the one that answers), each with its own max_tokens.
+    const hops = f.fallback ? 2 : 1;
+    const reserve = (hops * (inEst * price[0] + f.maxTokens * price[1])) / 1e6;
     // Admission and reservation in one statement, so parallel calls cannot all pass on the same totals.
     const lim = userId ? cfg.userDaily[feature] : -1;
     const row = await env.DB.prepare(`INSERT INTO ai_usage (user_id, feature, model, status, cost_usd)
