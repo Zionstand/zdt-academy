@@ -4,17 +4,21 @@
   python3 scripts/build-images.py /path/to/masters      # masters are <name>.png or .jpg
   npm run assets                                        # then bump the asset version
 
-Needs Pillow 11.2+ (AVIF support). Output: public/assets/img/<name>-<width>.(avif|webp), plus og-default.jpg.
+Needs Pillow with an AVIF encoder (Pillow 12+ wheels include it; the script stops if it is missing).
+Each master is centre-cropped to its declared ratio and must be at least as wide as its largest width,
+otherwise the script stops before writing anything, so a rebuild never leaves a mixed set. Output: public/assets/img/<name>-<width>.(avif|webp), plus og-default.jpg.
 Quality is tuned for photos behind text: AVIF q52, WebP q76, metadata stripped.
 """
 import json, sys
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps, features
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "public/assets/img"
 spec = {k: v for k, v in json.loads((ROOT / "scripts/images.json").read_text()).items() if not k.startswith("_")}
 src_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else sys.exit(__doc__)
+if not features.check("avif"):
+    sys.exit("This Pillow has no AVIF encoder. Install one that does: pip install -U 'pillow>=12'")
 OUT.mkdir(parents=True, exist_ok=True)
 
 def master(name):
@@ -24,11 +28,20 @@ def master(name):
             return ImageOps.exif_transpose(Image.open(p)).convert("RGB")
     sys.exit(f"missing master for {name} in {src_dir}")
 
-for name, widths in spec.items():
+# Check every master first: right ratio after cropping, wide enough for the largest width.
+prepared = {}
+for name, item in spec.items():
+    widths, (rw, rh) = item["w"], item["ratio"]
     im = master(name)
+    target = (im.width, round(im.width * rh / rw)) if im.width * rh / rw <= im.height else (round(im.height * rw / rh), im.height)
+    im = ImageOps.fit(im, target, Image.LANCZOS)
+    if im.width < max(widths):
+        sys.exit(f"{name}: master is {im.width}px wide after cropping to {rw}:{rh}, needs at least {max(widths)}px. Nothing written.")
+    prepared[name] = (im, widths, (rw, rh))
+
+for name, (im, widths, (rw, rh)) in prepared.items():
     for w in widths:
-        w = min(w, im.width)
-        h = round(im.height * w / im.width)
+        h = round(w * rh / rw)
         r = im.resize((w, h), Image.LANCZOS)
         r.save(OUT / f"{name}-{w}.avif", quality=52, speed=4)
         r.save(OUT / f"{name}-{w}.webp", quality=76, method=6)

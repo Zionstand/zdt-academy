@@ -18,10 +18,10 @@ function webpSize(buf) {
   throw new Error("not a webp");
 }
 
-test("images.json and IMAGES list the same photos and widths", () => {
+test("images.json and IMAGES list the same photos, widths and ratios", () => {
   const names = Object.keys(spec).filter((k) => !k.startsWith("_"));
   assert.deepEqual(names.sort(), Object.keys(IMAGES).sort());
-  for (const n of names) assert.deepEqual(spec[n], IMAGES[n].w, n);
+  for (const n of names) { assert.deepEqual(spec[n].w, IMAGES[n].w, n); assert.deepEqual(spec[n].ratio, IMAGES[n].ratio, n); }
 });
 
 test("every photo exists as AVIF and WebP, matches its ratio and stays small", () => {
@@ -36,7 +36,7 @@ test("every photo exists as AVIF and WebP, matches its ratio and stays small", (
       }
       const [fw, fh] = webpSize(readFileSync(`${ROOT}public/assets/img/${name}-${w}.webp`));
       assert.equal(fw, w, `${name}-${w} width`);
-      assert.ok(Math.abs(fh - (w * im.ratio[1]) / im.ratio[0]) <= 1, `${name}-${w} height ${fh}`);
+      assert.ok(Math.abs(fh - Math.round((w * im.ratio[1]) / im.ratio[0])) <= 1, `${name}-${w} height ${fh}`);
     }
   }
   assert.ok(existsSync(`${ROOT}public/assets/img/og-default.jpg`));

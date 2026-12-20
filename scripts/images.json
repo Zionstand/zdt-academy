@@ -1,12 +1,102 @@
 {
-  "_about": "Website photos. Masters (PNG) live outside the repo; build with: python3 scripts/build-images.py <masters-folder>. Each entry becomes public/assets/img/<name>-<width>.avif and .webp. Keep in step with IMAGES in src/design/images.js.",
-  "academy-hero-evening-workspace": [640, 1024, 1536],
-  "track-ai-automation-desk": [480, 800, 1280],
-  "track-cloud-infrastructure-server-rack": [480, 800, 1280],
-  "track-cybersecurity-data-phone-sign-in": [480, 800, 1200],
-  "track-digital-work-shop-counter": [480, 800, 1280],
-  "community-training-room": [480, 800, 1200],
-  "workshop-online-session-desk": [640, 1024, 1536],
-  "events-hall-red-screen": [640, 1024, 1536],
-  "account-notebook-flat-lay": [400, 700, 1024]
+  "_about": "Website photos. Masters (PNG/JPG) live outside the repo; build with: python3 scripts/build-images.py <masters-folder>. Each entry becomes public/assets/img/<name>-<width>.avif and .webp for every width in w, cropped to ratio. Keep in step with IMAGES in src/design/images.js (npm test checks).",
+  "academy-hero-evening-workspace": {
+    "w": [
+      640,
+      1024,
+      1536
+    ],
+    "ratio": [
+      16,
+      9
+    ]
+  },
+  "track-ai-automation-desk": {
+    "w": [
+      480,
+      800,
+      1280
+    ],
+    "ratio": [
+      4,
+      3
+    ]
+  },
+  "track-cloud-infrastructure-server-rack": {
+    "w": [
+      480,
+      800,
+      1280
+    ],
+    "ratio": [
+      4,
+      3
+    ]
+  },
+  "track-cybersecurity-data-phone-sign-in": {
+    "w": [
+      480,
+      800,
+      1200
+    ],
+    "ratio": [
+      75,
+      56
+    ]
+  },
+  "track-digital-work-shop-counter": {
+    "w": [
+      480,
+      800,
+      1280
+    ],
+    "ratio": [
+      4,
+      3
+    ]
+  },
+  "community-training-room": {
+    "w": [
+      480,
+      800,
+      1200
+    ],
+    "ratio": [
+      75,
+      56
+    ]
+  },
+  "workshop-online-session-desk": {
+    "w": [
+      640,
+      1024,
+      1536
+    ],
+    "ratio": [
+      16,
+      9
+    ]
+  },
+  "events-hall-red-screen": {
+    "w": [
+      640,
+      1024,
+      1536
+    ],
+    "ratio": [
+      16,
+      9
+    ]
+  },
+  "account-notebook-flat-lay": {
+    "w": [
+      400,
+      700,
+      1024
+    ],
+    "ratio": [
+      4,
+      5
+    ]
+  }
 }

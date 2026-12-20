@@ -1,7 +1,7 @@
 // Website photos: one registry, one <picture> helper, so every image ships as AVIF + WebP with srcset,
 // explicit width and height (no layout shift), real alt text, and lazy loading unless it is above the fold.
 // Files: public/assets/img/<name>-<width>.(avif|webp), built from masters by scripts/build-images.py
-// (widths in scripts/images.json must match `w` below). Then run `npm run assets`.
+// (widths and ratios in scripts/images.json must match `w` and `ratio` below). Then run `npm run assets`.
 // These are illustrative, AI-generated scenes, not photos of real learners, staff or events: keep alt text and
 // captions descriptive and never present them as testimonials or as people from the academy.
 import { esc } from "../../shared/html.js";

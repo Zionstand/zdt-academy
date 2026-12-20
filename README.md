@@ -63,7 +63,7 @@ Secrets (`PAYSTACK_SECRET_KEY`, `RESEND_API_KEY`) live in Cloudflare and are not
 - Scripts stay nonce-only: every `<script>` (inline or external) carries the per-request nonce. Styles allow `'self'` plus the existing `'unsafe-inline'` (style attributes on admin pages).
 - Every page works without JavaScript; `prefers-reduced-motion` turns all motion off.
 - Look (16 Dec 2026, offsite concept): Manrope headlines, DM Sans text, warm paper `#f4f1ea`, ink `#151512`, red `#cf2634`, square corners. Home has six sections (photo hero, featured course, four directions, three step path, audience, red closing band).
-- Home photos: set `PHOTOS.hero` and `PHOTOS.course` in `src/landing.js` to files in `public/assets/img/` (licensed or own photos only). Empty shows placeholder art.
+- Photos: registered in `src/design/images.js` (name, widths, ratio, alt) and `scripts/images.json`. To add or replace one: put a PNG/JPG master named `<name>.png` in a folder, run `python3 scripts/build-images.py <folder>` (AVIF + WebP at every width, cropped to the ratio; stops if the master is too small), then `npm run assets`. Home slots are `PHOTOS` in `src/landing.js` (registry names; empty or unknown shows placeholder art). Current photos are AI-generated illustrative scenes: never present them as real learners, staff or events.
 
 Preview locally:
 ```bash

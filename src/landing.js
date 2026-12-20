@@ -22,7 +22,8 @@ async function published(env) {
 const freeNow = (slug) => slug === LAUNCH.freeCourse && daysLeft(LAUNCH.freeUntil) >= 0;
 
 // Photo slots on the home page: names from IMAGES in design/images.js. Empty means the dark placeholder art shows.
-// To swap in licensed or own photos later, add them to scripts/images.json + IMAGES and change the names here.
+// To use licensed or own photos: add a master, register it in scripts/images.json + IMAGES, build, then set its name here.
+// A name that is not registered falls back to the placeholder art.
 const PHOTOS = { hero: "academy-hero-evening-workspace", course: "", who: "community-training-room" };
 
 // The four directions on the home page group the eight catalogue tracks (see TRACKS in catalog.js).
@@ -43,7 +44,9 @@ export async function home(env, ctx) {
   const isFree = !free || !(free.price_ngn > 0) || freeNow(LAUNCH.freeCourse);
   const lessons = free ? free.lessons : 7;
 
-  const hero = `<section class="hx${PHOTOS.hero ? "" : " hx--art"}" aria-labelledby="h-title">${PHOTOS.hero ? picture(PHOTOS.hero, { cls: "hx-img", sizes: "100vw", eager: true }) : `<div class="hx-art" aria-hidden="true"></div>`}<div class="wrap hx-in">
+  const heroImg = picture(PHOTOS.hero, { cls: "hx-img", sizes: "100vw", eager: true });
+  const courseImg = picture(PHOTOS.course, { cls: "feat-img", sizes: "(max-width: 820px) 100vw, 50vw" });
+  const hero = `<section class="hx${heroImg ? "" : " hx--art"}" aria-labelledby="h-title">${heroImg || `<div class="hx-art" aria-hidden="true"></div>`}<div class="wrap hx-in">
 <div class="hx-copy"><p class="kick">Skills for work &middot; Zionstand Academy</p><h1 id="h-title">Make room for <em>what&rsquo;s next.</em></h1>
 <p class="hx-lead">Build practical digital skills for the work you do today and the opportunities ahead.</p>
 <div class="ctas"><a class="btn" href="${esc(freeHref)}">Start with a free course ${ARROW}</a><a class="btn outline" href="#directions">Explore learning tracks</a></div>
@@ -53,7 +56,7 @@ export async function home(env, ctx) {
 
   const feature = `<section class="sx sx--paper" id="start" aria-labelledby="start-h"><div class="wrap"><div class="sx-head" data-reveal><div><p class="kick">Start here</p><h2 id="start-h">One useful idea can change your day.</h2></div><p>Start with the free AI Literacy course. Understand what AI can and cannot do, practise useful prompts, and learn to use it safely in everyday work.</p></div>
 <article class="feat" data-reveal><div class="feat-text"><p class="chips"><span>${isFree ? "Free course" : "Course"}</span><span>${lessons} lessons</span><span>Beginner friendly</span></p><h3>AI Literacy in 7 Days</h3><p>Seven short lessons to help you use AI with more confidence and better judgement, with quizzes, practice tasks and a certificate.${isFree && daysLeft(LAUNCH.freeUntil) >= 0 ? ` Free until ${esc(LAUNCH.freeUntilLabel)}.` : ""}</p><a class="btn ink" href="${esc(courseHref)}">Explore the course ${ARROW}</a></div>
-<div class="feat-vis">${PHOTOS.course ? picture(PHOTOS.course, { cls: "feat-img", sizes: "(max-width: 820px) 100vw, 50vw" }) : coverArt(free || { slug: LAUNCH.freeCourse, title: "AI Literacy in 7 Days", level: "Beginner", price_ngn: 0 })}<span class="feat-label">Learn it &middot; Try it &middot; Use it</span></div></article></div></section>`;
+<div class="feat-vis">${courseImg || coverArt(free || { slug: LAUNCH.freeCourse, title: "AI Literacy in 7 Days", level: "Beginner", price_ngn: 0 })}<span class="feat-label">Learn it &middot; Try it &middot; Use it</span></div></article></div></section>`;
 
   const bySlug = new Set(live.map((c) => c.slug));
   const dirs = `<section class="sx sx--white" id="directions" aria-labelledby="dir-h"><div class="wrap"><div class="sx-head" data-reveal><div><p class="kick">Choose your direction</p><h2 id="dir-h">Skills that move with the world.</h2></div><p>Explore practical learning for modern work. Start with what&rsquo;s open now, and follow new tracks as they arrive.</p></div>
@@ -66,7 +69,7 @@ export async function home(env, ctx) {
   const path = `<section class="sx sx--stone" id="how" aria-labelledby="how-h"><div class="wrap"><div class="sx-head" data-reveal><div><p class="kick">Learning that travels with you</p><h2 id="how-h">From first step to real&#8209;world practice.</h2></div><p>Small, clear steps help turn a new idea into a skill you can carry into work.</p></div>
 <ol class="path">${[["Begin with a question", "Find what matters to you", "Choose a topic connected to your goals, your work or the future you&rsquo;re building."], ["Learn in short sessions", "Make space to practise", "Move through lessons at a pace that fits your day, with activities to put ideas into use."], ["Take it with you", "Show what you&rsquo;ve learned", "Finish the course and share a certificate anyone can verify online, or add it to LinkedIn in one click."]].map(([k, h, p]) => `<li data-reveal><small>${k}</small><h3>${h}</h3><p>${p}</p></li>`).join("")}</ol></div></section>`;
 
-  const who = `<section class="sx sx--paper" id="teams" aria-labelledby="who-h"><div class="wrap who"><div data-reveal><p class="kick">More ways to grow</p><h2 id="who-h">Built for people moving forward.</h2><p>Learn independently, get guidance from practitioners or build digital capability across your organisation.</p><a class="btn ink" href="${mail("Talk to Zionstand Academy")}">Talk to our team ${ARROW}</a>${PHOTOS.who ? picture(PHOTOS.who, { cls: "who-img", sizes: "(max-width: 820px) 100vw, 40vw" }) : ""}</div>
+  const who = `<section class="sx sx--paper" id="teams" aria-labelledby="who-h"><div class="wrap who"><div data-reveal><p class="kick">More ways to grow</p><h2 id="who-h">Built for people moving forward.</h2><p>Learn independently, get guidance from practitioners or build digital capability across your organisation.</p><a class="btn ink" href="${mail("Talk to Zionstand Academy")}">Talk to our team ${ARROW}</a>${picture(PHOTOS.who, { cls: "who-img", sizes: "(max-width: 820px) 100vw, 40vw" })}</div>
 <dl class="who-rows">${[["mentorship", "For learners", "Practical courses and certificates for your next step."], ["", "For career starters", "Mentorship and guided practice from people in the field."], ["community", "For communities", "Programmes that help more people build digital skills, including women in tech and young people."], ["", "For organisations", "Private training shaped around your team&rsquo;s work, with progress reports for managers."]].map(([id, k, v]) => `<div${id ? ` id="${id}"` : ""} data-reveal><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div></section>`;
 
   const last = `<section class="lastcall" aria-labelledby="close-h"><div class="wrap lastcall-in"><div><small>Your next skill starts here</small><h2 id="close-h">Start learning. Keep moving.</h2><p>Try the free AI Literacy course and put one new idea to work.</p></div><a class="btn light" href="${esc(freeHref)}">Start learning free ${ARROW}</a></div></section>`;
