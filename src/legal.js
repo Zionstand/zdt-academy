@@ -66,7 +66,7 @@ This notice explains how ${OWNER} uses personal data in Zionstand Academy. We pr
 ## What we collect
 
 - **Account details:** your name, email address, your WhatsApp number if you give it, when you agreed to our terms and privacy notice, and a scrambled (hashed) version of your password. We never store your password itself.
-- **Learning records:** courses you enrol in, lessons completed, quiz answers and scores, assignments you submit, badges and certificates.
+- **Learning records:** courses you enrol in, lessons completed, quiz answers and scores, assignments you submit, AI practice feedback and practice quizzes you ask for, badges and certificates.
 - **Payment records:** the course, amount, date, status and Paystack reference for each payment. Paystack handles your card or bank details; we do not receive them.
 - **Event and workshop sign-ups:** your name, email address and, if you give them, your WhatsApp number, role, the task you want help with, where you heard about us, and when you agreed to be contacted.
 - **Email records:** which emails we sent you and whether they were delivered, and your reminder preference.
@@ -87,6 +87,7 @@ We use trusted service providers who process data for us under contract:
 
 - **Cloudflare** hosts the Academy, its database (D1) and course files (R2 storage), and may send our emails (Cloudflare Email Service).
 - **Resend** sends our emails.
+- **Anthropic** (the company that makes the Claude AI) powers our optional AI practice tools. If you ask for AI practice feedback, your written assignment answer and the assignment brief are sent to Anthropic, only after you tick the box agreeing to it. Practice quizzes send only the lesson text. To add a personal line to lesson reminders, we send your progress numbers (for example lessons done and your latest quiz score) and the course and lesson titles, never your name or email address. Anthropic does not use this data to train its models. AI feedback is practice only: an instructor reviews every assignment.
 - **Paystack** processes payments.
 - **YouTube** (Google) plays lesson videos. Videos load in privacy-enhanced mode, and YouTube's own privacy policy applies when you play one.
 - **Zoom** runs our live workshops and online events. When you join, Zoom's own privacy policy applies.

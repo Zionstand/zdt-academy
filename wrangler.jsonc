@@ -23,7 +23,20 @@
     // Replies to academy emails go to a real, monitored inbox.
     "MAIL_REPLY_TO": "info@zionstand.com",
     // New workshop sign-up alerts go here (comma-separated for more than one).
-    "WORKSHOP_NOTIFY_TO": "admin@zionstand.com"
+    "WORKSHOP_NOTIFY_TO": "admin@zionstand.com",
+    // AI helpers (src/ai.js, src/aitutor.js). Nothing runs until the ANTHROPIC_API_KEY secret is set:
+    //   npx wrangler secret put ANTHROPIC_API_KEY
+    // "0" switches AI off everywhere; admins can also pause it on /admin/ai.
+    "AI_ENABLED": "1",
+    "AI_NUDGES": "1",                 // personal line in reminder emails
+    "AI_DAILY_USD": "3",              // global spending cap per UTC day
+    "AI_MONTHLY_USD": "40",           // and per calendar month
+    "AI_USER_DAILY_FEEDBACK": "3",    // assignment feedback requests per learner per day
+    "AI_USER_DAILY_QUIZ": "5",        // practice quizzes per learner per day
+    "AI_NUDGES_PER_RUN": "60",        // AI lines per morning reminder run
+    "AI_MODEL_FEEDBACK": "claude-opus-5-5",
+    "AI_MODEL_QUIZ": "claude-haiku-5-5",
+    "AI_MODEL_NUDGE": "claude-haiku-5-5"
   },
   // Email: uncomment once zionstand.com is onboarded in Cloudflare Email Service (see EMAIL.md).
   // Without it (and without a RESEND_API_KEY secret) the academy logs emails as skipped and sends nothing.
