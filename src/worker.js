@@ -16,6 +16,7 @@ import * as W from "./workshop.js";
 import * as EV from "./events.js";
 import * as F from "./files.js";
 import * as N from "./nudges.js";
+import * as T from "./aitutor.js";
 import { render } from "./ui.js";
 import { esc } from "../shared/html.js";
 
@@ -91,6 +92,7 @@ const app = {
         if ((m = path.match(/^\/events\/([a-z0-9-]+)$/))) return EV.eventPage(env, ctx, m[1], url);
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)$/))) return S.lessonPage(env, ctx, m[1], Number(m[2]));
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/m\/(\d+)$/))) return L.checkpointPage(env, ctx, m[1], Number(m[2]), url);
+        if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)\/practice$/))) return T.practicePage(env, ctx, m[1], Number(m[2]), url);
         if ((m = path.match(/^\/certificates\/(ZA-[A-Z0-9]{10})$/))) return L.certificatePage(env, ctx, m[1], url);
         if ((m = path.match(/^\/learners\/([a-z0-9]{6,12})$/))) return B.publicProfile(env, ctx, m[1]);
         if (path === "/login") return session ? redirect("/dashboard") : S.loginPage(ctx, { next: url.searchParams.get("next") || "" });
@@ -147,6 +149,9 @@ const app = {
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)\/complete$/))) return S.toggleComplete(env, ctx, m[1], Number(m[2]));
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/m\/(\d+)\/quiz$/))) return L.quizPost(env, ctx, m[1], Number(m[2]), f);
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/m\/(\d+)\/assignment$/))) return L.assignmentPost(env, ctx, m[1], Number(m[2]), f);
+        if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/m\/(\d+)\/ai-feedback$/))) return T.feedbackPost(env, ctx, m[1], Number(m[2]), f);
+        if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)\/practice\/new$/))) return T.practiceNew(env, ctx, m[1], Number(m[2]));
+        if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)\/practice\/(\d+)$/))) return T.practiceAnswer(env, ctx, m[1], Number(m[2]), Number(m[3]), f);
         if (path.startsWith("/admin/")) return handleAdmin(request, env, ctx, url, path, f);
         return S.notFound(ctx);
       }

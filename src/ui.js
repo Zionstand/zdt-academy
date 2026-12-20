@@ -62,7 +62,7 @@ const ICON = {
   home: "M3 11 12 4l9 7v9h-6v-6H9v6H3z", book: "M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM8 7h7", chart: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   check: "M4 12l5 5L20 6", cal: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4", mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
   users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 0 0 0-6M22 21c0-3-2-5-4-5.5",
-  award: "M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM8.5 14 7 22l5-3 5 3-1.5-8", card: "M3 6h18v12H3zM3 10h18", mail: "M3 6h18v12H3zM3 7l9 6 9-6",
+  award: "M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM8.5 14 7 22l5-3 5 3-1.5-8", card: "M3 6h18v12H3zM3 10h18", mail: "M3 6h18v12H3zM3 7l9 6 9-6", spark: "M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6",
   shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", out: "M14 4h6v16h-6M10 16l-4-4 4-4M6 12h10", eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
 };
 const ADMIN_NAV = [
@@ -71,7 +71,7 @@ const ADMIN_NAV = [
   ["Live and community", [["/admin/events", "Events", "cal"], ["/admin/workshop", "Workshop", "mic", "", true]]],
   ["People", [["/admin/students", "Learners", "users", "", true], ["/admin/badges", "Badges", "award"]]],
   ["Business", [["/admin/orders", "Orders", "card", "", true]]],
-  ["Settings", [["/admin/emails", "Emails", "mail", "", true], ["/admin/team", "Team", "shield", "", true]]],
+  ["Settings", [["/admin/emails", "Emails", "mail", "", true], ["/admin/ai", "AI helpers", "spark", "", true], ["/admin/team", "Team", "shield", "", true]]],
 ];
 const ADMIN_CSS = `body{background:var(--paper)}.ad{display:flex;min-height:100vh}
 .ad-side{flex:0 0 248px;background:var(--void);color:var(--on-d-2);padding:18px 12px;display:flex;flex-direction:column;gap:16px;position:sticky;top:0;height:100vh;overflow-y:auto}
