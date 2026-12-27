@@ -2,7 +2,7 @@
 import { esc, redirect } from "../shared/html.js";
 import { render, csrf } from "./ui.js";
 import { audit } from "./student.js";
-import { TEMPLATES, loadTemplate, compose, sendTemplate, mailMode, siteUrl } from "./mail.js";
+import { TEMPLATES, loadTemplate, compose, sendTemplate, mailMode, siteUrl, dailyCap, sentToday, bulkBudget } from "./mail.js";
 
 const wrap = (inner) => `<section class="section"><div class="wrap">${inner}</div></section>`;
 const back = (path, ok, err) => redirect(`${path}${path.includes("?") ? "&" : "?"}${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
@@ -25,13 +25,14 @@ export async function emailsPage(env, ctx, subnav) {
     env.DB.prepare("SELECT c.id, c.title, (SELECT COUNT(*) FROM enrollments e JOIN users u ON u.id = e.user_id WHERE e.course_id = c.id AND u.email_opt_out = 0) AS n FROM courses c ORDER BY c.position, c.id").all(),
   ]);
   const st = Object.fromEntries(stats.results.map((r) => [r.status, r.n]));
+  const cap = dailyCap(env), today = cap ? await sentToday(env) : 0;
   const setup = mode === "off"
     ? `<div class="flash err" role="status">Email is not set up yet, so nothing is sent. Every email is still listed below as skipped. To switch it on, set MAIL_FROM and either the EMAIL binding (Cloudflare Email Service) or the RESEND_API_KEY secret. The steps are in EMAIL.md in the zdt-academy repo.</div>`
     : `<div class="flash ok" role="status">Sending through <b>${MODE[mode]}</b> from ${esc(env.MAIL_FROM_NAME || "Zionstand Academy")} &lt;${esc(env.MAIL_FROM)}&gt;. Reminders go out daily at 8:00 Lagos time.</div>`;
   const tpl = `<table><tr><th>Email</th><th>When it is sent</th><th>Status</th></tr>${rows.map(({ k, t }) => `<tr><td><a href="/admin/emails/${k}"><b>${esc(t.label)}</b></a><div class="small muted">${esc(t.subject)}</div></td><td class="small">${esc(t.when)}${t.kind === "reminder" ? ' <span class="pill">learners can opt out</span>' : ""}</td><td><span class="pill ${t.enabled ? "free" : "paid"}">${t.enabled ? "on" : "off"}</span>${t.edited ? '<div class="small muted">edited</div>' : ""}</td></tr>`).join("")}</table>`;
   const announce = `<form method="post" action="/admin/emails/announce" class="card" data-confirm="Send this message to every learner in the chosen course now?">${csrf(ctx.session)}<label for="ac">Send to learners in</label><select id="ac" name="course_id">${courses.results.map((c) => `<option value="${c.id}">${esc(c.title)} (${c.n} learner${c.n === 1 ? "" : "s"})</option>`).join("")}<option value="0">Everyone with an account, enrolled or not</option></select><label for="as">Subject</label><input id="as" type="text" name="subject" maxlength="150" required><label for="am">Message (Markdown). Use {{first_name}} to greet each learner by name.</label><textarea id="am" name="message" maxlength="10000" required>Hi {{first_name}},\n\n</textarea><p class="small muted" style="margin-top:8px">Learners who turned off reminders do not get this. Up to 500 learners per send.</p><p style="margin-top:12px"><button class="btn" type="submit">Send message</button></p></form>`;
   const logT = `<table><tr><th>When (UTC)</th><th>To</th><th>Email</th><th>Status</th></tr>${log.results.map((l) => `<tr><td class="small">${esc(String(l.created_at).slice(0, 16))}</td><td class="small">${esc(l.name || "")} <span class="muted">${esc(l.to_email)}</span></td><td class="small">${esc((TEMPLATES[l.template] || {}).label || l.template)}<div class="muted">${esc(l.subject)}</div></td><td><span class="pill ${l.status === "sent" ? "free" : l.status === "failed" ? "paid" : ""}">${esc(l.status)}</span>${l.error ? `<div class="small muted">${esc(l.error)}</div>` : ""}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">No emails yet.</td></tr>'}</table>`;
-  return render({ ...ctx, title: "Emails | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path)}<h1 style="font-size:2rem;margin-bottom:12px">Emails</h1>${setup}<p class="muted small" style="margin-bottom:18px">Last 30 days: ${st.sent || 0} sent, ${st.failed || 0} failed, ${st.skipped || 0} skipped.</p><h2 style="font-size:1.4rem;margin-bottom:10px">Automatic emails</h2><p class="muted small" style="margin-bottom:12px">Click an email to change its wording, preview it or send yourself a test.</p>${tpl}<h2 style="font-size:1.4rem;margin:36px 0 10px">Message your learners</h2>${announce}<h2 style="font-size:1.4rem;margin:36px 0 10px">Recent emails</h2>${logT}`) });
+  return render({ ...ctx, title: "Emails | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path)}<h1 style="font-size:2rem;margin-bottom:12px">Emails</h1>${setup}<p class="muted small" style="margin-bottom:18px">Last 30 days: ${st.sent || 0} sent, ${st.failed || 0} failed, ${st.skipped || 0} skipped.${cap ? ` Today (UTC): <b>${today} of ${cap}</b> daily limit used. Reminders and messages stop before the limit so sign-ups and receipts still go out.` : ""}</p><h2 style="font-size:1.4rem;margin-bottom:10px">Automatic emails</h2><p class="muted small" style="margin-bottom:12px">Click an email to change its wording, preview it or send yourself a test.</p>${tpl}<h2 style="font-size:1.4rem;margin:36px 0 10px">Message your learners</h2>${announce}<h2 style="font-size:1.4rem;margin:36px 0 10px">Recent emails</h2>${logT}`) });
 }
 
 export async function emailEditor(env, ctx, subnav, key) {
@@ -72,6 +73,8 @@ export async function announce(env, ctx, f) {
     : env.DB.prepare("SELECT u.id, u.email, u.name, u.email_token, u.email_opt_out, '' AS course FROM users u WHERE u.email_opt_out = 0 AND u.role = 'student' ORDER BY u.id LIMIT 500");
   const { results } = await q.all();
   if (!results.length) return back("/admin/emails", "", "No learners to send to.");
+  const room = await bulkBudget(env);
+  if (dailyCap(env) && results.length > room) return back("/admin/emails", "", `This would send ${results.length} emails, but only ${room} more fit under today's limit of ${dailyCap(env)} (some are kept free for sign-ups and receipts). Pick one course, or send tomorrow after 1:00 Lagos time.`);
   const batch = `${Date.now().toString(36)}`;
   const tpl = { ...TEMPLATES.announcement, subject, body: message, enabled: true };
   const job = (async () => { for (const u of results) await sendTemplate(env, "announcement", u, { subject, message, course: u.course }, { tpl, dedupe: `announce:${batch}:${u.id}` }); })();

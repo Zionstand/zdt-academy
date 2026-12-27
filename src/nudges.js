@@ -100,6 +100,7 @@ export async function finishByPass(env, { now = Date.now(), limit = 300 } = {}) 
   const p = plan(env), today = lagosDate(now);
   if (today < p.remindFrom || today > p.finishBy) return { sent: 0, reason: "outside window" };
   if (mailMode(env) === "off") return { sent: 0, reason: "email not set up" };
+  if (limit <= 0) return { sent: 0, reason: "daily cap reached" };
   const c = await env.DB.prepare("SELECT id, slug, title FROM courses WHERE slug = ? AND status = 'published'").bind(p.slug).first();
   if (!c) return { sent: 0, reason: "course not published" };
   const lessons = await orderedLessons(env, c.id);
@@ -109,7 +110,7 @@ export async function finishByPass(env, { now = Date.now(), limit = 300 } = {}) 
     WHERE e.course_id = ? AND u.email_opt_out = 0
       AND NOT EXISTS (SELECT 1 FROM certificates ce WHERE ce.user_id = u.id AND ce.course_id = e.course_id)
       AND NOT EXISTS (SELECT 1 FROM email_log x WHERE x.dedupe = 'ai7_finish_by:' || u.id || ':' || e.course_id)
-    ORDER BY e.created_at LIMIT ?`).bind(c.id, limit).all();
+    ORDER BY done DESC, e.created_at LIMIT ?`).bind(c.id, Math.max(0, Math.min(limit, 2000))).all(); // closest to finishing first
   const done = new Set();
   let sent = 0, fails = 0;
   for (const u of results) {
