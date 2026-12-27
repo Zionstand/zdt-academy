@@ -86,15 +86,15 @@ const app = {
         if (fm) return F.serveFile(env, ctx, Number(fm[1]), request);
         if (path.startsWith("/activities/")) return activityPage(path.slice(12)) || S.notFound(ctx);
         let m;
-        if ((m = path.match(/^\/courses\/([a-z0-9-]+)$/))) return S.coursePage(env, ctx, m[1]);
+        if ((m = path.match(/^\/courses\/([a-z0-9-]+)$/))) return S.rememberCourse(ctx, await S.coursePage(env, ctx, m[1]), m[1]);
         if ((m = path.match(/^\/events\/([a-z0-9-]+)\.ics$/))) return EV.eventIcs(env, m[1]);
         if ((m = path.match(/^\/events\/([a-z0-9-]+)$/))) return EV.eventPage(env, ctx, m[1], url);
-        if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)$/))) return S.lessonPage(env, ctx, m[1], Number(m[2]));
+        if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)$/))) return S.rememberCourse(ctx, await S.lessonPage(env, ctx, m[1], Number(m[2])), m[1]);
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/m\/(\d+)$/))) return L.checkpointPage(env, ctx, m[1], Number(m[2]), url);
         if ((m = path.match(/^\/certificates\/(ZA-[A-Z0-9]{10})$/))) return L.certificatePage(env, ctx, m[1], url);
         if ((m = path.match(/^\/learners\/([a-z0-9]{6,12})$/))) return B.publicProfile(env, ctx, m[1]);
         if (path === "/login") return session ? redirect("/dashboard") : S.loginPage(ctx, { next: url.searchParams.get("next") || "" });
-        if (path === "/signup") return session ? redirect("/dashboard") : S.signupPage(ctx, { next: url.searchParams.get("next") || "" });
+        if (path === "/signup") return session ? redirect("/dashboard") : S.signupGet(request, env, ctx, url.searchParams.get("next") || "");
         if (path === "/setup") return S.setupGet(env, ctx, url, false);
         if (path === "/reset") return S.setupGet(env, ctx, url, true);
         if (path === "/forgot") return session ? redirect("/account") : S.forgotPage(env, ctx);

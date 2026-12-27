@@ -13,7 +13,7 @@ This repo was split out of `Zionstand/zionstand-website` (where it lived in ``) 
 
 ## What it does
 
-Learners: sign up free, enrol in free courses, watch video and read text lessons, mark lessons complete, see progress. Staff at `/admin/`: create courses, modules and lessons, set price (0 is free), mark lessons as free previews, grant access to paid courses by email, create invite and password-reset links.
+Learners: sign up free (signing up from a course link enrols them in a free course, or takes them to checkout for a paid one), enrol in free courses, watch video and read text lessons, mark lessons complete, see progress. Staff at `/admin/`: create courses, modules and lessons, set price (0 is free), mark lessons as free previews, grant access to paid courses by email, create invite and password-reset links.
 
 Checkpoints and progress (migration `0003_learning.sql`):
 - **Quizzes and assignments.** Each module can have a checkpoint, edited from the course page (Checkpoint button on each module). Quizzes use a plain text format: `?` question, `-` wrong option, `*` correct option, `>` explanation. Learners can retake a quiz; the best score counts against the pass mark (default 70%). Assignments take a written answer and an optional https link.
