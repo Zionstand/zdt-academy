@@ -2,6 +2,8 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "zionstand-academy",
   "main": "src/worker.js",
+  // The finisher guide PDF ships inside the Worker (src/nudges.js imports it as an ArrayBuffer).
+  "rules": [{ "type": "Data", "globs": ["**/*.pdf"], "fallthrough": true }],
   "compatibility_date": "2025-11-01",
   // Static assets (CSS, JS) from public/: served straight from the edge, never through the Worker.
   // Every other path runs the Worker first. Cache headers for /assets/* are in public/_headers (one year, immutable);
