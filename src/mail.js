@@ -268,10 +268,11 @@ const parseUtc = (s) => Date.parse(String(s || "").replace(" ", "T") + "Z");
 export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}) {
   if (mailMode(env) === "off") return { sent: 0, reason: "email not set up" };
   const { results } = await env.DB.prepare(`
-    SELECT e.user_id, e.course_id, e.created_at AS enrolled_at, u.email, u.name, u.email_token, u.email_opt_out, c.slug, c.title,
+    SELECT e.user_id, e.course_id, e.source, e.created_at AS enrolled_at, u.email, u.name, u.email_token, u.email_opt_out, c.slug, c.title,
       (SELECT MAX(p.completed_at) FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = e.user_id AND l.course_id = e.course_id) AS last_lesson,
       (SELECT MAX(a.created_at) FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE a.user_id = e.user_id AND m.course_id = e.course_id) AS last_quiz,
-      (SELECT MAX(s.updated_at) FROM submissions s JOIN modules m ON m.id = s.module_id WHERE s.user_id = e.user_id AND m.course_id = e.course_id) AS last_sub
+      (SELECT MAX(s.updated_at) FROM submissions s JOIN modules m ON m.id = s.module_id WHERE s.user_id = e.user_id AND m.course_id = e.course_id) AS last_sub,
+      (SELECT x.created_at FROM email_log x WHERE x.dedupe = 'enrolled:' || e.user_id || ':' || e.course_id) AS welcomed_at
     FROM enrollments e JOIN users u ON u.id = e.user_id JOIN courses c ON c.id = e.course_id
     WHERE c.status = 'published' AND u.email_opt_out = 0
       AND NOT EXISTS (SELECT 1 FROM certificates ce WHERE ce.user_id = e.user_id AND ce.course_id = e.course_id)
@@ -283,7 +284,9 @@ export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}
     if (sent >= limit) break;
     if (fails >= 3) break; // the provider is refusing (for example a daily limit): stop, tomorrow's run retries
     if (recent.has(r.user_id)) continue;
-    const last = Math.max(...[r.enrolled_at, r.last_lesson, r.last_quiz, r.last_sub].map(parseUtc).filter(Number.isFinite));
+    // Enrolled by staff and still waiting for the welcome email (nudges.js welcomePass): no reminder before the welcome.
+    if (r.source === "granted" && !r.welcomed_at && !r.last_lesson && reminderKey(env, r.slug)) continue;
+    const last = Math.max(...[r.enrolled_at, r.welcomed_at, r.last_lesson, r.last_quiz, r.last_sub].map(parseUtc).filter(Number.isFinite));
     const hours = (now - last) / 36e5;
     let key = hours >= 20 && hours < 6 * 24 ? "next_lesson" : hours >= 7 * 24 && hours < 30 * 24 ? "comeback" : "";
     if (!key) continue;
