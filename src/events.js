@@ -172,7 +172,7 @@ export async function registerPost(request, env, ctx, slug) {
   const name = String(f.get("name") || "").trim().slice(0, 100), phone = String(f.get("phone") || "").replace(/[^\d+ ]/g, "").slice(0, 30), source = String(f.get("source") || "").replace(/[^\w-]/g, "").slice(0, 40), consent = f.get("consent") === "1";
   const email = ctx.session ? ctx.session.user.email : String(f.get("email") || "").trim().toLowerCase();
   if (!ctx.session && String(f.get("website") || "").trim()) return eventPage(env, { ...ctx, flash: { type: "ok", text: "You are registered. Check your email for the confirmation." } }, slug, url, { name: name || "friend", email, hideJoin: true });
-  const again = (msg) => render({ ...ctx, status: 400, title: e.title, robots: "noindex", body: `<section class="ch ch--paper"><div class="wrap narrow"><div class="regform"><header class="regform-h"><p class="micro">Register</p><h2>${esc(e.title)}</h2><p class="mono small">${esc(whenText(e))}</p></header>${signupForm(ctx, e, url, msg, { name, email, phone, source, consent })}</div></div></section>` });
+  const again = (msg, status = 400) => render({ ...ctx, status, title: e.title, robots: "noindex", body: `<section class="ch ch--paper"><div class="wrap narrow"><div class="regform"><header class="regform-h"><p class="micro">Register</p><h2>${esc(e.title)}</h2><p class="mono small">${esc(whenText(e))}</p></header>${signupForm(ctx, e, url, msg, { name, email, phone, source, consent })}</div></div></section>` });
   if (e.ends_at < nowIso()) return back(`/events/${slug}`, "", "This event has ended.");
   if (e.register_url || e.price_ngn > 0) return redirect(`/events/${slug}`);
   if (e.audience === "learners" && !ctx.session) return redirect(`/login?next=${encodeURIComponent("/events/" + slug)}`);
@@ -180,14 +180,20 @@ export async function registerPost(request, env, ctx, slug) {
   if (!A.emailOk(email)) return again("Enter a valid email address.");
   if (!consent) return again("Please tick the box so we can send you the joining details and reminders.");
   const key = `event:${A.clientIp(request)}`;
-  if (!ctx.session && (await A.rateLimited(env.DB, key, 30, 3600))) return again("Too many sign-ups from this connection. Please try again in an hour.");
+  if (!ctx.session && (await A.rateLimited(env.DB, key, 30, 3600))) return again("Too many sign-ups from this connection. Please try again in an hour.", 429);
   const emKey = `eve:${email}`;
-  if (!ctx.session && (await A.rateLimited(env.DB, emKey, 5, 3600))) return eventPage(env, { ...ctx, flash: { type: "ok", text: "You are registered. Check your email for the confirmation." } }, slug, url, { name, email, hideJoin: true });
+  if (!ctx.session) {
+    // Nothing is saved past this limit, so do not say it was. Every valid attempt counts, whether or not the address is
+    // already registered: otherwise reaching the limit, or not, would show which addresses are on the list.
+    if (await A.rateLimited(env.DB, emKey, 5, 3600)) return again("This registration was not saved, because there were too many sign-ups for this email address. Please try again in an hour. If you registered for this event earlier, your place is safe.", 429);
+    await A.recordFailure(env.DB, key);
+    await A.recordFailure(env.DB, emKey);
+    if (e.capacity > 0 && (await countFor(env, e.id)) >= e.capacity) return back(`/events/${slug}`, "", "This event is full, so we cannot take new registrations. If you registered earlier, your place is safe.");
+  }
   const existing = await env.DB.prepare("SELECT * FROM event_signups WHERE event_id = ? AND email = ?").bind(e.id, email).first();
   if (!existing) {
     if (e.capacity > 0 && (await countFor(env, e.id)) >= e.capacity) return back(`/events/${slug}`, "", "Sorry, this event just filled up.");
     await env.DB.prepare("INSERT INTO event_signups (event_id, user_id, name, email, phone, source, consent_at) VALUES (?,?,?,?,?,?,datetime('now')) ON CONFLICT(event_id, email) DO NOTHING").bind(e.id, ctx.session?.user.id || null, name, email, phone, source).run();
-    if (!ctx.session) { await A.recordFailure(env.DB, key); await A.recordFailure(env.DB, emKey); }
     later(ctx, sendTemplate(env, "event_registered", { id: ctx.session?.user.id || null, name, email }, { event: e.title, when: whenText(e), where: e.location, link: e.join_url || `${siteUrl(env)}/events/${e.slug}` }, { dedupe: `event:${e.id}:${email}` }));
   }
   // Signed in: the address is theirs, so show the join link. Not signed in: anyone can type any address, so the

@@ -424,8 +424,8 @@ test("10. dec-16 security audit fixes: RBAC, PDF isolation, flash strip, MD img,
   assert.ok(revHtml.includes("Clean answer text"));
   assert.ok(!revHtml.includes("evil.example/px.png"), "student markdown image must not render as img");
 
-  // M3: no-referrer on token-bearing pages
-  assert.equal((await get("/reset?token=invalid123")).headers.get("referrer-policy"), "no-referrer");
+  // M3: token-bearing pages never send their address to another site (form pages: see test 18)
+  assert.equal((await get("/reset?token=invalid123")).headers.get("referrer-policy"), "same-origin");
   assert.equal((await get("/email/off?t=invalid123")).headers.get("referrer-policy"), "no-referrer");
 
   // M4: request body size cap returns 413 for both declared Content-Length and chunked streams without Content-Length
@@ -704,4 +704,169 @@ test("17. one press enrols everyone with no course; welcomes go out 20 a day, be
   assert.equal(mailed("ai7_reminder"), 20);
   assert.equal(count("email_log WHERE to_email = 'nc23@x.io' AND template = 'ai7_reminder'"), 0);
   assert.equal(count("email_log WHERE to_email = 'nc1@x.io'"), 0);
+});
+
+test("18. reset and invite forms keep the token private but still let browsers send their Origin", async () => {
+  await signup("Ref", "ref@x.io");
+  sql(`INSERT INTO setup_tokens (hash, role, expires_at) VALUES ('${h64("ref-reset")}','reset:${id("ref@x.io")}',9999999999),('${h64("ref-invite")}','instructor',9999999999)`);
+  // With "no-referrer" browsers post "Origin: null", which originOk() refuses: nobody could reset a password.
+  const safe = ["same-origin", "strict-origin"];
+  for (const [path, token] of [["/reset", "ref-reset"], ["/setup", "ref-invite"]]) {
+    const page = await get(`${path}?token=${token}`);
+    assert.equal(page.status, 200);
+    assert.match(await page.clone().text(), /<form method="post"/);
+    assert.ok(safe.includes(page.headers.get("referrer-policy")), `${path} form`);
+    const form = { token, name: "Ref", email: "refstaff@x.io", password: PW, password2: PW };
+    const again = await post(path, { ...form, password2: "something-else-9" });
+    assert.equal(again.status, 400);
+    assert.ok(safe.includes(again.headers.get("referrer-policy")), `${path} form shown again after a mistake`);
+    assert.equal((await post(path, form, { origin: "null" })).status, 403, "the origin check itself is unchanged");
+    assert.equal((await post(path, form)).status, 303);
+  }
+  const hsts = (await get("/")).headers.get("strict-transport-security");
+  assert.equal(hsts, "max-age=31536000"); // no includeSubDomains: shared/ is copied to the main site, which has other subdomains
+});
+
+test("19. event sign-up limit: never claims an unsaved place, never shows who is registered", async () => {
+  sql(`INSERT INTO events (id, slug, title, type, starts_at, ends_at, location, status, audience, capacity) VALUES ${[1, 2, 3, 4, 5, 6].map((n) => `(${50 + n},'lim${n}','Lim ${n}','webinar','2030-01-01T10:00:00Z','2030-01-01T11:00:00Z','Online','published','public',0)`).join(",")}, (60,'fullone','Full','webinar','2030-01-01T10:00:00Z','2030-01-01T11:00:00Z','Online','published','public',1);
+    INSERT INTO event_signups (event_id, name, email) VALUES (51,'Old','old@x.io'),(56,'Old','old@x.io'),(60,'Old','old@x.io')`);
+  const reg = (slug, email) => post(`/events/${slug}/register`, { name: "L", email, consent: "1" });
+  const seen = {};
+  // "old" is already on two of the lists, "new" is on none: every answer must look the same for both.
+  for (const who of ["old@x.io", "new@x.io"]) {
+    seen[who] = [];
+    for (let n = 1; n <= 6; n++) {
+      const r = await reg(`lim${n}`, who), html = await r.text();
+      seen[who].push([r.status, /You are registered/.test(html), /was not saved/.test(html)]);
+    }
+  }
+  assert.deepEqual(seen["new@x.io"], [...Array(5).fill([200, true, false]), [429, false, true]]);
+  assert.deepEqual(seen["old@x.io"], seen["new@x.io"]);
+  assert.equal(sql("SELECT COUNT(*) AS n FROM event_signups WHERE event_id = 56 AND email = 'new@x.io'")[0].n, 0);
+  assert.equal(sql("SELECT COUNT(*) AS n FROM event_signups WHERE event_id BETWEEN 51 AND 55 AND email = 'new@x.io'")[0].n, 5);
+  sql("DELETE FROM login_attempts WHERE key LIKE 'eve:%'");
+  const full = [];
+  for (const who of ["old@x.io", "new@x.io"]) { const r = await reg("fullone", who); full.push([r.status, r.headers.get("location"), r.headers.get("set-cookie")]); }
+  assert.deepEqual(full[0], full[1]);
+  assert.match(decodeURIComponent(full[0][2]), /This event is full/);
+});
+
+const signedHook = (event, data) => {
+  const body = JSON.stringify({ event, data });
+  return fetch(B + "/webhooks/paystack", { method: "POST", body, headers: { "content-type": "application/json", "x-paystack-signature": createHmac("sha512", PAYSTACK).update(body).digest("hex") } });
+};
+const order = (ref, uid, email, status = "pending") => sql(`INSERT INTO orders (reference, user_id, email, course_id, course_title, amount_kobo, status, paid_at) VALUES ('${ref}', ${uid}, '${email}', 3, 'Paid', 500000, '${status}', ${status === "paid" ? "datetime('now')" : "NULL"})`);
+const charge = (reference) => signedHook("charge.success", { id: 1, reference, status: "success", amount: 500000, currency: "NGN" });
+const access = (uid) => sql(`SELECT source FROM enrollments WHERE user_id = ${uid} AND course_id = 3`)[0]?.source;
+
+test("20. a refund removes access the payment gave, never access an admin granted", async () => {
+  const ta = await csrfFor("/admin/courses", admin);
+  const grant = (email) => post("/admin/enroll", { _csrf: ta, course_id: "3", email }, { cookie: admin });
+  const buyer = async (email) => { await signup("Buyer", email); return id(email); };
+  const before = await buyer("gbefore@x.io"), later = await buyer("gafter@x.io"), plain = await buyer("gnone@x.io");
+  order("zs_grant_before_01", before, "gbefore@x.io"); order("zs_grant_after_001", later, "gafter@x.io"); order("zs_grant_none_0001", plain, "gnone@x.io");
+  await grant("gbefore@x.io"); // granted while the payment is still open
+  for (const ref of ["zs_grant_before_01", "zs_grant_after_001", "zs_grant_none_0001"]) {
+    assert.equal((await charge(ref)).status, 200);
+    assert.equal(sql(`SELECT status FROM orders WHERE reference = '${ref}'`)[0].status, "paid");
+  }
+  await grant("gafter@x.io"); // granted to someone who has paid
+  assert.deepEqual([access(before), access(later), access(plain)], ["granted", "granted", "paid"]);
+  for (const ref of ["zs_grant_before_01", "zs_grant_after_001", "zs_grant_none_0001"]) assert.equal((await signedHook("refund.processed", { id: `r-${ref}`, transaction_reference: ref, amount: "500000" })).status, 200);
+  assert.deepEqual([access(before), access(later), access(plain)], ["granted", "granted", undefined]);
+});
+
+test("21. refunds without an id: a repeat counts once and is flagged for staff; ids and references count separately", async () => {
+  const { cookie } = await signup("Rep", "rep@x.io");
+  const uid = id("rep@x.io"), half = (ref, extra = {}) => signedHook("refund.processed", { status: "processed", transaction_reference: ref, refund_reference: null, amount: "250000", currency: "NGN", ...extra });
+  const note = (ref) => sql(`SELECT note FROM orders WHERE reference = '${ref}'`)[0].note;
+  for (const ref of ["zs_repeat_00000001", "zs_repeat_00000002"]) { order(ref, uid, "rep@x.io"); await charge(ref); }
+  const flags = () => sql("SELECT COUNT(*) AS n FROM audit WHERE action = 'payment_refund_repeat_check'")[0].n;
+  await half("zs_repeat_00000001");
+  assert.equal(note("zs_repeat_00000001"), "partial_refund:250000/500000");
+  assert.equal(flags(), 0);
+  await half("zs_repeat_00000001"); await half("zs_repeat_00000001");
+  assert.equal(note("zs_repeat_00000001"), "partial_refund:250000/500000;repeat_check");
+  assert.equal(flags(), 2);
+  assert.equal(access(uid), "paid");
+  assert.match(await (await get("/admin/orders?q=zs_repeat_00000001", admin)).text(), /Possible second refund of the same amount/);
+  assert.doesNotMatch(await (await get("/orders", cookie)).text(), /Possible second refund/);
+  await half("zs_repeat_00000002", { refund_reference: "TRF_a" }); await half("zs_repeat_00000002", { refund_reference: "TRF_b" });
+  assert.equal(note("zs_repeat_00000002"), "refunded");
+  assert.equal(flags(), 2);
+});
+
+test("22. refunded money is not shown as paid to learners, on Orders or on the dashboard", async () => {
+  const { cookie } = await signup("Money", "money@x.io");
+  const uid = id("money@x.io");
+  for (const n of [1, 2, 3]) order(`zs_money_000000000${n}`, uid, "money@x.io", "paid");
+  const dash = async () => { const h = await (await get("/admin", admin)).text(), m = h.match(/Revenue this month<\/span><b>&#8358;([\d,]+)<\/b>(?:<small>(\d+) paid order)?/); return [Number(m[1].replaceAll(",", "")), Number(m[2] || 0)]; };
+  const [rev, n] = await dash();
+  await signedHook("refund.processed", { id: "m-full", transaction_reference: "zs_money_0000000001", amount: 500000 });
+  await signedHook("refund.processed", { id: "m-part", transaction_reference: "zs_money_0000000002", amount: 200000 });
+  assert.deepEqual(await dash(), [rev - 5000 - 2000, n - 1]);
+  const pills = (html) => [...html.matchAll(/<td><span class="pill ([^"]*)">([^<]+)<\/span>(?:<div class="small muted">([^<]+)<\/div>)?/g)].map((m) => m.slice(1).map((x) => x || ""));
+  const expected = [["free", "paid", ""], ["", "partly refunded", "₦2,000 refunded"], ["", "refunded", ""]];
+  assert.deepEqual(pills(await (await get("/orders", cookie)).text()), expected);
+  const list = await (await get("/admin/orders?q=money@x.io", admin)).text();
+  assert.deepEqual(pills(list), expected);
+  assert.match(list, /2 paid, ₦8,000 received after ₦7,000 in refunds, for this search/);
+  assert.match(list, /ends the access that payment gave automatically/);
+  assert.doesNotMatch(list, /then remove the student/);
+  // everything refunded: zero, not "Free"
+  assert.match(await (await get("/admin/orders?q=zs_money_0000000001", admin)).text(), /0 paid, &#8358;0 received after ₦5,000 in refunds/);
+});
+
+test("23. Cloudflare Access: covers the lesson preview, and cached keys survive a key endpoint failure for a day", async () => {
+  const realFetch = globalThis.fetch, realNow = Date.now, realError = console.error;
+  const { handleAdmin } = await import("../src/admin.js");
+  const app = (await import("../src/worker.js")).default;
+  const pair = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+  const jwk = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid: "k1" };
+  const part = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const token = async (kid = "k1") => {
+    const head = `${part({ alg: "RS256", kid })}.${part({ aud: ["aud"], iss: "https://team.cloudflareaccess.com", exp: 99999999999 })}`;
+    return `${head}.${Buffer.from(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", pair.privateKey, new TextEncoder().encode(head))).toString("base64url")}`;
+  };
+  const jwt = await token();
+  const cf = { CF_ACCESS_AUD: "aud", CF_ACCESS_TEAM: "team" };
+  let calls = 0, answer = () => Response.json({ keys: [jwk] }), now = realNow();
+  const session = { csrf: "c", user: { id: 1, name: "Ad", email: "ad@x.io", role: "admin" } };
+  const status = async (assertion = jwt) => {
+    const DB = { prepare: () => ({ first: async () => ({ n: 0 }) }) };
+    const r = await handleAdmin(new Request("https://a.test/admin/none", { method: "POST", headers: { "cf-access-jwt-assertion": assertion } }), { DB, ...cf }, { session, n: "n", path: "/admin/none" }, new URL("https://a.test/admin/none"), "/admin/none", new FormData());
+    return r.status; // 404 = past the access check
+  };
+  const HOUR = 3600e3;
+  try {
+    globalThis.fetch = async (u, o) => { if (!String(u).includes("cloudflareaccess.com")) return realFetch(u, o); calls++; return answer(); };
+    Date.now = () => now;
+    console.error = () => {};
+    answer = () => { throw new Error("down"); };
+    assert.equal(await status(), 403, "no keys at all: refuse");
+    answer = () => Response.json({ keys: [jwk] });
+    assert.equal(await status(), 404);
+    for (const bad of [() => { throw new Error("down"); }, () => new Response("x", { status: 503 }), () => Response.json({}), () => new Response("not json")]) {
+      answer = bad; now += 2 * HOUR; calls = 0;
+      assert.equal(await status(), 404, "cached keys still work");
+      assert.equal(await status(), 404);
+      assert.equal(calls, 1, "a failing endpoint is not called on every page");
+    }
+    assert.equal(await status(jwt.slice(0, -8) + "AAAAAAAA"), 403, "a bad signature is still refused");
+    now += 17 * HOUR;
+    assert.equal(await status(), 403, "keys older than a day are not used");
+    answer = () => Response.json({ keys: [jwk] });
+    assert.equal(await status(), 404, "works again once the endpoint answers");
+  } finally { Date.now = realNow; }
+
+  try {
+    await withDb(async (DB) => {
+      const csrf = await csrfFor("/account", admin);
+      const preview = (headers = {}) => app.fetch(new Request(B + "/admin/preview", { method: "POST", body: JSON.stringify({ md: "**hi**" }), headers: { origin: B, cookie: admin, "x-csrf": csrf, ...headers } }), { DB, ...cf }, {});
+      assert.equal((await preview()).status, 403, "no Access token: no preview");
+      const ok = await preview({ "cf-access-jwt-assertion": jwt });
+      assert.equal(ok.status, 200);
+      assert.match((await ok.json()).html, /<strong>hi<\/strong>/);
+    });
+  } finally { globalThis.fetch = realFetch; console.error = realError; }
 });

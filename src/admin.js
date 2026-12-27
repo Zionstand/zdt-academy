@@ -4,7 +4,7 @@ import * as A from "../shared/auth.js";
 import { renderMarkdown } from "../shared/markdown.js";
 import { render, csrf, ngn, pageArgs, searchBox, pager } from "./ui.js";
 import { audit, notFound } from "./student.js";
-import { adminOrders, payMode } from "./pay.js";
+import { adminOrders, payMode, ensureRefundsTable, REFUNDED_KOBO } from "./pay.js";
 import * as L from "./learning.js";
 import * as E from "./emailadmin.js";
 import * as BG from "./badges.js";
@@ -24,12 +24,13 @@ const PREVIEW_JS = `(function(){var f=document.querySelector('form[data-csrf]'),
 
 async function overview(env, ctx) {
   const DB = env.DB;
+  await ensureRefundsTable(env);
   const k = await DB.prepare(`SELECT
     (SELECT COUNT(*) FROM users WHERE role='student') AS learners,
     (SELECT COUNT(*) FROM users WHERE role='student' AND created_at >= datetime('now','-7 days')) AS new7,
     (SELECT COUNT(DISTINCT user_id) FROM progress WHERE completed_at >= datetime('now','-7 days')) AS active7,
-    (SELECT COALESCE(SUM(amount_kobo),0) FROM orders WHERE status='paid' AND COALESCE(paid_at,created_at) >= strftime('%Y-%m-01','now')) AS rev_kobo,
-    (SELECT COUNT(*) FROM orders WHERE status='paid' AND COALESCE(paid_at,created_at) >= strftime('%Y-%m-01','now')) AS rev_n,
+    (SELECT COALESCE(SUM(amount_kobo - ${REFUNDED_KOBO}),0) FROM orders WHERE status='paid' AND COALESCE(paid_at,created_at) >= strftime('%Y-%m-01','now')) AS rev_kobo,
+    (SELECT COUNT(*) FROM orders WHERE status='paid' AND ${REFUNDED_KOBO} < amount_kobo AND COALESCE(paid_at,created_at) >= strftime('%Y-%m-01','now')) AS rev_n,
     (SELECT COUNT(*) FROM certificates) AS certs,
     (SELECT COUNT(*) FROM certificates WHERE issued_at >= datetime('now','-7 days')) AS certs7,
     (SELECT COUNT(*) FROM submissions WHERE status='submitted') AS waiting,
@@ -198,9 +199,13 @@ async function teamPage(env, ctx, url, link = "") {
 }
 
 // Optional Cloudflare Access defense-in-depth for /admin/*: active automatically once CF_ACCESS_AUD and CF_ACCESS_TEAM are set.
-let jwksCache = { at: 0, keys: [] };
+// Keys are refreshed hourly. If Cloudflare's key endpoint fails, the last good keys keep working for up to a day so staff
+// are not locked out; after that access is refused until the endpoint answers.
+const JWKS_FRESH_MS = 3600e3, JWKS_MAX_MS = 24 * 3600e3, JWKS_RETRY_MS = 60e3;
+let jwksCache = { at: 0, tried: 0, keys: [] };
 const b64uToBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "==".slice((2 - s.length * 3) & 3)), (c) => c.charCodeAt(0));
-async function cfAccessOk(request, env) {
+export const accessDenied = () => new Response("Access denied", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "x-frame-options": "DENY" } });
+export async function cfAccessOk(request, env) {
   if (!env.CF_ACCESS_AUD || !env.CF_ACCESS_TEAM) return true;
   const jwt = request.headers.get("cf-access-jwt-assertion") || "";
   const parts = jwt.split(".");
@@ -213,12 +218,20 @@ async function cfAccessOk(request, env) {
     if (!aud.includes(env.CF_ACCESS_AUD) || pay.iss !== iss || !pay.exp || pay.exp < Math.floor(Date.now() / 1000)) return false;
     const now = Date.now();
     const fetchKeys = async () => {
-      const r = await fetch(`${iss}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(5000) });
-      if (r.ok) { const j = await r.json(); jwksCache = { at: now, keys: j.keys || [] }; }
+      jwksCache.tried = now;
+      try {
+        const r = await fetch(`${iss}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(5000) });
+        const keys = r.ok ? (await r.json()).keys : null;
+        if (Array.isArray(keys) && keys.length) jwksCache = { at: now, tried: now, keys };
+        else console.error("access keys not refreshed", r.status);
+      } catch (e) { console.error("access keys not refreshed", e?.message); }
     };
-    if (!jwksCache.keys.length || now - jwksCache.at > 3600000) await fetchKeys();
+    const usable = () => jwksCache.keys.length > 0 && now - jwksCache.at <= JWKS_MAX_MS;
+    // With usable keys in hand, a failing endpoint is retried at most once a minute, not on every page.
+    if (!usable() || (now - jwksCache.at > JWKS_FRESH_MS && now - jwksCache.tried > JWKS_RETRY_MS)) await fetchKeys();
+    if (!usable()) return false;
     let jwk = jwksCache.keys.find((k) => k.kid === hdr.kid);
-    if (!jwk && now - jwksCache.at > 60000) { await fetchKeys(); jwk = jwksCache.keys.find((k) => k.kid === hdr.kid); }
+    if (!jwk && now - jwksCache.tried > JWKS_RETRY_MS) { await fetchKeys(); jwk = jwksCache.keys.find((k) => k.kid === hdr.kid); }
     if (!jwk) return false;
     const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
     return await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64uToBytes(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
@@ -238,7 +251,7 @@ async function courseLockedForInstructor(env, courseId) {
 export async function handleAdmin(request, env, ctx, url, path, f) {
   const role = ctx.session.user.role;
   if (role !== "admin" && role !== "instructor") return notFound(ctx);
-  if (!(await cfAccessOk(request, env))) return new Response("Access denied", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "x-frame-options": "DENY" } });
+  if (!(await cfAccessOk(request, env))) return accessDenied();
   try { ctx.adminInfo = { reviews: (await env.DB.prepare("SELECT COUNT(*) AS n FROM submissions WHERE status = 'submitted'").first())?.n || 0 }; } catch { ctx.adminInfo = {}; }
   const m = request.method;
   const nav = (p) => subnav(p, role);
@@ -299,6 +312,8 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
       if (!u) return back(`/admin/courses/${cid}`, "", "No account with that email. Ask them to sign up first.");
       if (role !== "admin" && (await env.DB.prepare("SELECT 1 FROM courses WHERE id = ? AND price_ngn > 0").bind(cid).first())) return back(`/admin/courses/${cid}`, "", "Only an admin can give free access to a paid course.");
       const ins = await env.DB.prepare("INSERT INTO enrollments (user_id, course_id, source) VALUES (?,?,'granted') ON CONFLICT(user_id, course_id) DO NOTHING").bind(u.id, cid).run();
+      // Granting access to someone who paid makes it the admin's grant, so a later refund does not take it away.
+      if (!ins.meta?.changes && role === "admin") await env.DB.prepare("UPDATE enrollments SET source = 'granted' WHERE user_id = ? AND course_id = ? AND source = 'paid'").bind(u.id, cid).run();
       const c = await env.DB.prepare("SELECT title, slug, status FROM courses WHERE id = ?").bind(cid).first();
       if (ins.meta?.changes && c && c.status === "published") { const p = N.isPlanCourse(env, c.slug) ? N.sendPlanWelcome(env, u, { id: cid, title: c.title, slug: c.slug }) : sendTemplate(env, "enrolled", u, { course: c.title, link: `${siteUrl(env)}/courses/${c.slug}` }, { dedupe: `enrolled:${u.id}:${cid}` }); if (ctx.wait) ctx.wait(p); else await p; }
       await audit(env, ctx.session.user.id, "access_granted", `${email} -> course ${cid}`);

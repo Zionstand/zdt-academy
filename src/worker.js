@@ -5,7 +5,7 @@ import { renderMarkdown } from "../shared/markdown.js";
 import { nonce } from "./ui.js";
 import * as S from "./student.js";
 import * as P from "./pay.js";
-import { handleAdmin } from "./admin.js";
+import { handleAdmin, cfAccessOk, accessDenied } from "./admin.js";
 import * as L from "./learning.js";
 import * as M from "./mail.js";
 import * as B from "./badges.js";
@@ -174,6 +174,7 @@ const app = {
         if (path === "/admin/preview") {
           if (!A.csrfOk(session, request.headers.get("x-csrf") || "")) return forbidden();
           if (session.user.role === "student") return forbidden();
+          if (!(await cfAccessOk(request, env))) return accessDenied(); // answered here, so handleAdmin never checks it
           const { md } = await request.json().catch(() => ({}));
           return jsonResponse({ html: renderMarkdown(String(md || "").slice(0, 100000)) });
         }
@@ -222,6 +223,7 @@ function errorPage() {
 
 async function emailOff(env, ctx, url, post) {
   const id = url.searchParams.get("u") || "", t = url.searchParams.get("t") || "";
+  // no-referrer makes browsers post "Origin: null"; that is fine here because the token is the proof, not the origin.
   const box = (h) => render({ ...ctx, title: "Email settings | Zionstand Academy", robots: "noindex", headers: { "referrer-policy": "no-referrer" }, body: `<div class="authbox"><div class="card">${h}</div></div>` });
   if (post) {
     const u = await M.optOutUser(env, id, t);

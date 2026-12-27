@@ -30,7 +30,7 @@ Paid courses use Paystack's hosted checkout (card, bank transfer, USSD) in naira
 3. In Paystack: Settings, API Keys & Webhooks, set the **Webhook URL** to `https://academy.zionstand.com/webhooks/paystack`.
 4. Make a test purchase with a Paystack test card. The admin Overview shows **TEST mode** or **LIVE**; swap in the `sk_live_...` key to go live.
 
-How it works: checkout creates an order (price taken from the database, in kobo), sends the buyer to Paystack, and access is granted only after the payment is verified with Paystack (on the return page) or by a signed webhook (HMAC-SHA512). The amount and currency must match the order. Granting access is atomic and safe to repeat. Orders are kept even if a course or student is deleted. Refunds are made in the Paystack dashboard; then use Remove access on the course page. The admin **Orders** tab lists every payment.
+How it works: checkout creates an order (price taken from the database, in kobo), sends the buyer to Paystack, and access is granted only after the payment is verified with Paystack (on the return page) or by a signed webhook (HMAC-SHA512). The amount and currency must match the order. Granting access is atomic and safe to repeat. Orders are kept even if a course or student is deleted. Refunds are made in the Paystack dashboard and reported back by webhook. A full refund ends the access that payment gave; a partial refund, or access an admin granted, stays until someone uses Remove access on the course page. The admin **Orders** tab lists every payment.
 
 Local testing without Paystack: put `PAYSTACK_SECRET_KEY=sk_test_x` and `PAYSTACK_API=http://localhost:9999` in `.dev.vars` (git-ignored) and run a mock server on that port.
 

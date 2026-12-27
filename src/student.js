@@ -287,16 +287,19 @@ export async function signupPost(request, env, ctx) {
   return go(next);
 }
 
+// These pages carry a one-time token in their address, so it must never reach another site. "same-origin" does that and,
+// unlike "no-referrer", still lets browsers send the real Origin on the form post, which originOk() needs.
+const TOKEN_PAGE = { "referrer-policy": "same-origin" };
 export async function setupGet(request, env, ctx, url, reset) {
   const k = `sg:${A.clientIp(request)}`;
-  if (await A.rateLimited(env.DB, k, 30, 3600)) return render({ ...ctx, status: 429, title: "Too many attempts", robots: "noindex", headers: { "referrer-policy": "no-referrer" }, body: box(`<h1 style="font-size:1.6rem">Too many attempts</h1><p class="muted" style="margin-top:8px">Please try again in an hour.</p>`) });
+  if (await A.rateLimited(env.DB, k, 30, 3600)) return render({ ...ctx, status: 429, title: "Too many attempts", robots: "noindex", headers: TOKEN_PAGE, body: box(`<h1 style="font-size:1.6rem">Too many attempts</h1><p class="muted" style="margin-top:8px">Please try again in an hour.</p>`) });
   await A.recordFailure(env.DB, k);
   const row = await A.findSetupToken(env.DB, url.searchParams.get("token") || "");
-  if (!row) return render({ ...ctx, status: 410, title: "Link expired", robots: "noindex", headers: { "referrer-policy": "no-referrer" }, body: box(`<h1 style="font-size:1.6rem">This link has expired</h1><p class="muted" style="margin-top:8px">Links work once and last 24 hours. Ask for a new one.</p>`) });
+  if (!row) return render({ ...ctx, status: 410, title: "Link expired", robots: "noindex", headers: TOKEN_PAGE, body: box(`<h1 style="font-size:1.6rem">This link has expired</h1><p class="muted" style="margin-top:8px">Links work once and last 24 hours. Ask for a new one.</p>`) });
   return setupForm(ctx, url.searchParams.get("token"), reset);
 }
 function setupForm(ctx, token, reset, msg = "", v = {}) {
-  return render({ ...ctx, status: msg ? 400 : 200, title: reset ? "Set a new password" : "Create your account", robots: "noindex", headers: { "referrer-policy": "no-referrer" }, body: box(`<h1 style="font-size:1.6rem">${reset ? "Set a new password" : "Create your staff account"}</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="${reset ? "/reset" : "/setup"}"><input type="hidden" name="token" value="${esc(token)}">${reset ? "" : `<label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required>`}<label for="p">New password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="p2">Repeat password</label><input id="p2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:20px"><button class="btn" type="submit">${reset ? "Save password" : "Create account"}</button></p></form>`) });
+  return render({ ...ctx, status: msg ? 400 : 200, title: reset ? "Set a new password" : "Create your account", robots: "noindex", headers: TOKEN_PAGE, body: box(`<h1 style="font-size:1.6rem">${reset ? "Set a new password" : "Create your staff account"}</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="${reset ? "/reset" : "/setup"}"><input type="hidden" name="token" value="${esc(token)}">${reset ? "" : `<label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required>`}<label for="p">New password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="p2">Repeat password</label><input id="p2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:20px"><button class="btn" type="submit">${reset ? "Save password" : "Create account"}</button></p></form>`) });
 }
 
 export async function setupPost(request, env, ctx, reset) {
