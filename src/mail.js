@@ -157,12 +157,13 @@ export async function loadTemplate(env, key) {
 }
 
 // Email shell in the academy brand: warm paper, ink header with the red edge, square red button.
-// Web fonts load where the mail app allows them (Apple Mail, iOS); everyone else gets Helvetica/Arial.
+// No remote fonts, images or tracking: every URL in our own markup stays on zionstand.com, which spam filters check.
+// Devices with the brand fonts installed use them; everyone else gets Helvetica/Arial.
 const EF = { head: "Manrope,'Helvetica Neue',Helvetica,Arial,sans-serif", body: "'DM Sans','Helvetica Neue',Helvetica,Arial,sans-serif" };
 function layout({ html, cta, link, footer }) {
   const btn = cta && link ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:26px 0 6px"><tr><td style="background:#cf2634"><a href="${esc(link)}" style="display:inline-block;padding:14px 24px;color:#ffffff;font:700 15px/1 ${EF.body};text-decoration:none">${esc(cta)} &rarr;</a></td></tr></table><p style="font:12px/1.5 ${EF.body};color:#65635c;margin:10px 0 0">Or open this link: <a href="${esc(link)}" style="color:#cf2634;word-break:break-all">${esc(link)}</a></p>` : "";
   const body = html.replace(/<p>/g, '<p style="margin:0 0 14px">').replace(/<a /g, '<a style="color:#cf2634" ').replace(/<h([1-3])>/g, `<h$1 style="font:800 22px/1.15 ${EF.head};letter-spacing:-.02em;color:#151512;margin:0 0 12px">`);
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>Zionstand Academy</title><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Manrope:wght@800&display=swap" rel="stylesheet"></head><body style="margin:0;padding:0;background:#f4f1ea"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f1ea"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px"><tr><td style="background:#151512;border-left:6px solid #cf2634;padding:18px 26px;font:800 17px/1 ${EF.head};letter-spacing:-.04em;color:#ffffff">Zionstand <span style="font:700 10px/1 ${EF.body};letter-spacing:.2em;text-transform:uppercase;color:#f18b8e;padding-left:6px">ACADEMY</span></td></tr><tr><td style="background:#fffdf8;border:1px solid #d8d3c8;border-top:0;padding:30px 26px;font:16px/1.6 ${EF.body};color:#151512">${body}${btn}</td></tr><tr><td style="padding:16px 8px;font:12px/1.6 ${EF.body};color:#65635c;text-align:center">${footer}</td></tr></table></td></tr></table></body></html>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>Zionstand Academy</title></head><body style="margin:0;padding:0;background:#f4f1ea"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f1ea"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px"><tr><td style="background:#151512;border-left:6px solid #cf2634;padding:18px 26px;font:800 17px/1 ${EF.head};letter-spacing:-.04em;color:#ffffff">Zionstand <span style="font:700 10px/1 ${EF.body};letter-spacing:.2em;text-transform:uppercase;color:#f18b8e;padding-left:6px">ACADEMY</span></td></tr><tr><td style="background:#fffdf8;border:1px solid #d8d3c8;border-top:0;padding:30px 26px;font:16px/1.6 ${EF.body};color:#151512">${body}${btn}</td></tr><tr><td style="padding:16px 8px;font:12px/1.6 ${EF.body};color:#65635c;text-align:center">${footer}</td></tr></table></td></tr></table></body></html>`;
 }
 
 const toText = (md) => String(md || "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)");
@@ -187,9 +188,11 @@ export async function compose(env, key, user, vars = {}, tpl = null) {
   const subject = fill(t.subject, v).slice(0, 200) || "Zionstand Academy";
   const md = fill(t.body, v, raw);
   const off = t.kind === "reminder" ? await unsubLink(env, user) : "";
-  const footer = `Zionstand Academy &middot; <a href="${esc(siteUrl(env))}" style="color:#65635c">${esc(siteUrl(env).replace(/^https:\/\//, ""))}</a>${off ? `<br>You get these because you are learning with us. <a href="${esc(off)}" style="color:#65635c">Stop reminders</a> or change it on your <a href="${esc(siteUrl(env))}/account" style="color:#65635c">account page</a>.` : ""}`;
+  // Say who we are and why this arrived: people who recognise a sender are less likely to report it as spam.
+  const why = off ? "You get these because you are learning with us." : "You are receiving this because this address was used on Zionstand Academy.";
+  const footer = `Zionstand Academy, Lagos, Nigeria &middot; <a href="${esc(siteUrl(env))}" style="color:#65635c">${esc(siteUrl(env).replace(/^https:\/\//, ""))}</a><br>${why}${off ? ` <a href="${esc(off)}" style="color:#65635c">Stop reminders</a> or change it on your <a href="${esc(siteUrl(env))}/account" style="color:#65635c">account page</a>.` : ""}`;
   const html = layout({ html: renderMarkdown(md), cta: t.cta, link: v.link, footer });
-  const text = `${toText(md)}${t.cta && v.link ? `\n\n${t.cta}: ${v.link}` : ""}\n\nZionstand Academy, ${siteUrl(env)}${off ? `\nStop reminders: ${off}` : ""}`;
+  const text = `${toText(md)}${t.cta && v.link ? `\n\n${t.cta}: ${v.link}` : ""}\n\nZionstand Academy, Lagos, Nigeria, ${siteUrl(env)}\n${why}${off ? `\nStop reminders: ${off}` : ""}`;
   return { subject, html, text, off, kind: t.kind, enabled: t.enabled };
 }
 
