@@ -61,6 +61,11 @@ function withFlash(request, res) {
 function maxBodyBytes(path) {
   if (path === "/admin/files/upload" || path === "/admin/funnel/guide") return 55 * 1024 * 1024;
   if (path === "/webhooks/paystack") return 100 * 1024;
+  // Long-text forms: one character can take 9 bytes once URL-encoded, so these fit the handlers' own character limits
+  // (lesson and course text 100,000; a checkpoint's 50 quiz questions plus assignment; a learner's assignment 20,000).
+  if (path === "/admin/lessons/save" || path === "/admin/courses/save") return 1024 * 1024;
+  if (path === "/admin/modules/checkpoint") return 3 * 1024 * 1024;
+  if (/^\/learn\/[a-z0-9-]+\/m\/\d+\/assignment$/.test(path)) return 192 * 1024;
   if (path.startsWith("/admin/")) return 512 * 1024;
   return 64 * 1024;
 }
@@ -71,7 +76,7 @@ async function capRequestBody(request, limit) {
   if (rawCl !== null) {
     const cl = Number(rawCl);
     if (Number.isFinite(cl) && cl > limit) return null;
-    if (limit > 512 * 1024 && Number.isFinite(cl) && cl >= 0) return request;
+    if (limit > 3 * 1024 * 1024 && Number.isFinite(cl) && cl >= 0) return request;
   }
   if (!request.body) return request;
   const reader = request.body.getReader();

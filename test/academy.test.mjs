@@ -3,12 +3,13 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { createHash, createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { registerHooks } from "node:module";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WIN = process.platform === "win32";
@@ -496,4 +497,116 @@ test("11. account lockout works with IP rate limit: distributed lock, progressiv
   assert.equal(sql("SELECT COUNT(*) AS n FROM account_lockouts WHERE email = 'lockuser@x.io'")[0].n, 0, "reset clears lockout state");
   const afterReset = await post("/login", { email: "lockuser@x.io", password: resetPw }, { headers: { "cf-connecting-ip": "10.53.0.1" } });
   assert.equal(afterReset.status, 303, "login succeeds immediately after password reset");
+});
+
+// ---------- checks that call the worker's modules directly ----------
+// Wrangler imports .html files as text; do the same here so src/ can be loaded in Node.
+registerHooks({ load: (url, c, next) => (url.endsWith(".html") ? { format: "module", shortCircuit: true, source: `export default ${JSON.stringify(readFileSync(new URL(url), "utf8"))}` } : next(url, c)) });
+async function withDb(fn) { // the same local database the test worker uses
+  const { getPlatformProxy } = await import("wrangler");
+  const p = await getPlatformProxy({ configPath: join(ROOT, "wrangler.jsonc"), persist: { path: join(STATE, "v3") } });
+  try { return await fn(p.env.DB); } finally { await p.dispose(); }
+}
+
+test("12. PR 19 review: access check runs before admin database work, extra headers reach admin pages", async () => {
+  const { handleAdmin } = await import("../src/admin.js");
+  const { render } = await import("../src/ui.js");
+  const session = { csrf: "c", user: { id: 1, name: "Ad", email: "ad@x.io", role: "admin" } };
+  let queries = 0;
+  const DB = { prepare() { queries++; throw new Error("no database work expected"); } };
+  const r = await handleAdmin(new Request("https://a.test/admin"), { DB, CF_ACCESS_AUD: "aud", CF_ACCESS_TEAM: "team" }, { session, n: "n", path: "/admin" }, new URL("https://a.test/admin"), "/admin", null);
+  assert.equal(r.status, 403);
+  assert.equal(queries, 0);
+  const page = render({ title: "T", body: "", session, n: "n", path: "/admin/courses", headers: { "referrer-policy": "no-referrer" } });
+  assert.match(await page.text(), /class="ad-side"/);
+  assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+});
+
+test("13. PR 19 review: asset hash keeps non-UTF-8 bytes; webhook token follows the parsed protocol", async () => {
+  const { lfBytes } = await import("../scripts/asset-version.mjs");
+  assert.deepEqual([...lfBytes(Buffer.from([0xe9, 13, 10, 13, 0xe8]))], [0xe9, 10, 13, 0xe8]);
+  const { webhookHeaders } = await import("../src/workshop.js");
+  const auth = (LEAD_WEBHOOK) => webhookHeaders({ LEAD_WEBHOOK, LEAD_WEBHOOK_SECRET: "s" }).authorization;
+  assert.equal(auth("https://hook.test/x"), "Bearer s");
+  assert.equal(auth("HTTPS://hook.test/x"), "Bearer s");
+  assert.equal(auth("http://hook.test/x"), undefined);
+  assert.equal(auth("not a url"), undefined);
+});
+
+test("14. PR 19 review: long non-Latin text fits the body limits, larger bodies are still refused", async () => {
+  const tada = await csrfFor("/courses/assign", ada), ta = await csrfFor("/admin/courses", admin);
+  const answer = (n) => post("/learn/assign/m/3/assignment", { _csrf: tada, body_md: "中".repeat(n), link: "" }, { cookie: ada });
+  assert.equal((await answer(20000)).status, 303);
+  assert.equal(sql(`SELECT length(body_md) AS n FROM submissions WHERE module_id = 3 AND user_id = ${id("ada@x.io")}`)[0].n, 20000);
+  assert.equal((await answer(22000)).status, 413);
+  const lesson = (n) => post("/admin/lessons/save", { _csrf: ta, id: "5", module_id: "3", title: "A-L1", position: "1", duration_min: "0", video_url: "", body_md: "中".repeat(n) }, { cookie: admin });
+  assert.equal((await lesson(100000)).status, 303);
+  assert.equal(sql("SELECT length(body_md) AS n FROM lessons WHERE id = 5")[0].n, 100000);
+  assert.equal((await lesson(120000)).status, 413);
+  const quiz = Array.from({ length: 50 }, () => `? ${"中".repeat(1000)}\n* ${"中".repeat(400)}\n${Array(7).fill(`- ${"中".repeat(400)}`).join("\n")}\n> ${"中".repeat(1500)}`).join("\n\n");
+  assert.equal((await post("/admin/modules/checkpoint", { _csrf: ta, id: "2", assignment_md: "中".repeat(20000), pass_mark: "67", quiz }, { cookie: admin })).status, 303);
+  assert.equal(sql("SELECT COUNT(*) AS n FROM quiz_questions WHERE module_id = 2")[0].n, 50);
+});
+
+test("15. PR 19 review: instructors see delete buttons only when the server would accept the delete", async () => {
+  sql("INSERT INTO modules (id, course_id, title, position) VALUES (90,2,'D1',1); INSERT INTO lessons (id, course_id, module_id, title, position) VALUES (90,2,90,'DL1',1)");
+  const shown = async (cookie) => [(await (await get("/admin/courses/2", cookie)).text()).includes("/admin/modules/delete"), (await (await get("/admin/lessons/90", cookie)).text()).includes("/admin/lessons/delete")];
+  assert.deepEqual(await shown(inst), [true, true], "empty draft course");
+  sql(`INSERT INTO certificates (code, user_id, course_id, learner_name, course_title) VALUES ('ZA-TESTTEST01', ${id("ada@x.io")}, 2, 'Ada', 'Draft')`);
+  assert.deepEqual(await shown(inst), [false, false], "a certificate locks the course for instructors");
+  assert.deepEqual(await shown(admin), [true, true], "admins keep both");
+});
+
+test("16. PR 19 review: justLocked is true once per lock; a reset beats an older password change or login", async () => {
+  const A = await import("../shared/auth.js");
+  const S = await import("../src/student.js");
+  await signup("Race", "race@x.io");
+  const uid = id("race@x.io");
+  await withDb(async (DB) => {
+    for (let i = 1; i <= 4; i++) assert.equal((await A.recordAccountFailure(DB, "burst@x.io")).justLocked, false);
+    const burst = [await A.recordAccountFailure(DB, "burst@x.io"), await A.recordAccountFailure(DB, "burst@x.io")];
+    assert.deepEqual(burst.map((b) => [b.locked, b.justLocked]), [[true, true], [true, false]]);
+
+    // Runs a full password reset at the chosen point of an older request, then lets that request carry on.
+    const env = (db) => ({ DB: db, AUTH_ITERATIONS: "1000" });
+    const form = (path, data) => new Request(B + path, { method: "POST", body: new URLSearchParams(data), headers: { origin: B, "cf-connecting-ip": ip() } });
+    const ctx = { session: { csrf: "c", user: { id: uid, email: "race@x.io", name: "Race", role: "student" } }, n: "n", path: "/account" };
+    let current = PW, k = 0;
+    const reset = async () => {
+      const token = `race-reset-${++k}`, pw = `Reset-Pass-${k}-xyz`;
+      await DB.prepare("INSERT INTO setup_tokens (hash, role, expires_at) VALUES (?, ?, 9999999999)").bind(h64(token), `reset:${uid}`).run();
+      const r = await S.setupPost(form("/reset", { token, password: pw, password2: pw }), env(DB), { ...ctx, session: null }, true);
+      assert.equal(r.headers.get("location"), "/dashboard");
+      current = pw;
+      return cookieOf(r);
+    };
+    const resetDuring = (at) => {
+      const out = { cookie: "" };
+      const fire = async () => { if (!out.cookie) out.cookie = await reset(); };
+      out.DB = {
+        prepare: (q) => {
+          const st = DB.prepare(q);
+          return at === "session" && q.startsWith("INSERT INTO sessions") ? { bind: (...v) => ({ run: async () => { await fire(); return st.bind(...v).run(); } }) }
+            : st;
+        },
+        batch: async (list) => { if (at === "save") await fire(); return DB.batch(list); }, // the change is saved in one batch
+      };
+      return out;
+    };
+    const check = async (label, r, race) => {
+      assert.ok(race.cookie, `${label}: the reset ran part-way through`);
+      assert.ok(!(r.headers.get("set-cookie") || "").includes("__Host-session="), `${label}: the older request gets no session`);
+      assert.equal((await get("/dashboard", race.cookie)).status, 200, `${label}: the reset's own session still works`);
+      const n = await DB.prepare("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?").bind(uid).first();
+      assert.equal(n.n, 1, `${label}: no other session is left`);
+      const u = await DB.prepare("SELECT * FROM users WHERE id = ?").bind(uid).first();
+      assert.ok(await A.verifyPassword(current, u), `${label}: the reset password is kept`);
+    };
+    for (const at of ["save", "session"]) {
+      const race = resetDuring(at), f = new URLSearchParams({ current, password: "Older-Change-77x", password2: "Older-Change-77x" });
+      await check(`change, reset before ${at}`, await S.accountPost(env(race.DB), ctx, f, null), race);
+    }
+    const race = resetDuring("session");
+    await check("login", await S.loginPost(form("/login", { email: "race@x.io", password: current }), env(race.DB), { ...ctx, session: null }), race);
+  });
 });

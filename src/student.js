@@ -207,7 +207,9 @@ export async function loginPost(request, env, ctx) {
     return loginPage(ctx, { next, email, msg: "Email or password is not right. Check both and try again.", status: 401 });
   }
   await A.clearAccountLockout(env.DB, email);
-  return redirect(next, 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, u.id)) });
+  const token = await A.createSession(env.DB, u.id, u.pw_hash);
+  if (!token) return loginPage(ctx, { next, email, msg: "Your password was just changed. Log in with the new one.", status: 401 });
+  return redirect(next, 303, { "set-cookie": A.sessionCookie(token) });
 }
 
 export function signupPage(ctx, { next = "", msg = "", v = {}, status = 200 } = {}) {
@@ -301,7 +303,9 @@ export async function setupPost(request, env, ctx, reset) {
     uid = r.meta.last_row_id;
     await audit(env, uid, "staff_created", email);
   }
-  return redirect(reset ? "/dashboard" : "/admin/", 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, uid)) });
+  const session = await A.createSession(env.DB, uid, h.hash);
+  if (!session) return redirect("/login?err=" + encodeURIComponent("Your password was changed again. Log in with the newest one."));
+  return redirect(reset ? "/dashboard" : "/admin/", 303, { "set-cookie": A.sessionCookie(session) });
 }
 
 export async function accountPage(env, ctx, flash) {
@@ -324,12 +328,19 @@ export async function accountPost(env, ctx, f, request) {
   if (prob) return err(prob);
   if (pw !== String(f.get("password2") || "")) return err("The two new passwords do not match.");
   const h = await A.hashPassword(pw, iters(env));
-  await env.DB.prepare("UPDATE users SET pw_hash=?, pw_salt=?, iterations=? WHERE id=?").bind(h.hash, h.salt, h.iterations, u.id).run();
   // Rotate the current session as well as signing out every other session, and record the change in audit.
-  await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(u.id).run();
-  await A.clearAccountLockout(env.DB, u.email);
-  const fresh = await A.createSession(env.DB, u.id);
+  // Every step holds only while the password this request checked (then the one it saved) is still current, so a reset
+  // that lands part-way through is never overwritten, signed out, or followed by a session from this older request.
+  const stale = () => redirect("/login?err=" + encodeURIComponent("Your password was just reset. Log in with the new one."));
+  const [saved] = await env.DB.batch([
+    env.DB.prepare("UPDATE users SET pw_hash=?, pw_salt=?, iterations=? WHERE id=? AND pw_hash=?").bind(h.hash, h.salt, h.iterations, u.id, u.pw_hash),
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1 AND EXISTS (SELECT 1 FROM users WHERE id = ?1 AND pw_hash = ?2)").bind(u.id, h.hash),
+  ]);
+  if (!saved.meta?.changes) return stale();
   await audit(env, u.id, "password_changed");
+  await A.clearAccountLockout(env.DB, u.email);
+  const fresh = await A.createSession(env.DB, u.id, h.hash);
+  if (!fresh) return stale();
   return redirect("/account?ok=" + encodeURIComponent("Password changed. Other sessions were signed out."), 303, { "set-cookie": A.sessionCookie(fresh) });
 }
 

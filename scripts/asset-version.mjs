@@ -8,13 +8,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
+// CRLF -> LF byte by byte (latin1 maps every byte to itself), so files that are not UTF-8 still hash on their real content.
+export const lfBytes = (buf) => Buffer.from(buf.toString("latin1").replace(/\r\n/g, "\n"), "latin1");
 export function assetHash() {
   const dir = join(ROOT, "public/assets");
   const h = createHash("sha256");
   for (const f of readdirSync(dir).sort()) {
     h.update(f);
     const buf = readFileSync(join(dir, f));
-    h.update(/\.(css|js|svg|txt|json)$/i.test(f) ? buf.toString("utf8").replace(/\r\n/g, "\n") : buf);
+    h.update(/\.(css|js|svg|txt|json)$/i.test(f) ? lfBytes(buf) : buf);
   }
   return h.digest("hex").slice(0, 10);
 }

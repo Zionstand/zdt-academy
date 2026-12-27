@@ -127,6 +127,12 @@ function thanksPage(env, ctx, name) {
 <section class="ch ch--paper"><div class="wrap narrow"><div class="plate plate--tele"><p class="micro">Want a head start?</p><h2 class="t-plate-s">AI Literacy in 7 Days is free. One short lesson a day, and you can start today.</h2><a class="lnk" href="/courses/ai-literacy-in-7-days">See the free course ${ARROW}</a></div></div></section>`);
 }
 
+// The token only ever travels over HTTPS. Compare the parsed protocol: "HTTPS://..." is HTTPS too.
+export function webhookHeaders(env) {
+  const isHttps = URL.canParse(env.LEAD_WEBHOOK) && new URL(env.LEAD_WEBHOOK).protocol === "https:";
+  return { "content-type": "application/json", ...(isHttps && env.LEAD_WEBHOOK_SECRET ? { authorization: `Bearer ${env.LEAD_WEBHOOK_SECRET}` } : {}) };
+}
+
 export async function workshopPost(request, env, ctx, url) {
   const f = await request.formData();
   const vals = { name: clean(f.get("name"), 120), email: clean(f.get("email"), 200).toLowerCase(), phone: clean(f.get("phone"), 30), role: ROLES.includes(f.get("role")) ? f.get("role") : "", task: clean(f.get("task"), 500), consent: f.get("consent") === "1", src: clean(f.get("src"), 60).replace(/[^a-z0-9_-]/gi, "").toLowerCase() };
@@ -158,9 +164,7 @@ export async function workshopPost(request, env, ctx, url) {
   // Optional: forward to an automation (for example Make or a Google Sheet) that sends confirmation and reminder emails.
   if (env.LEAD_WEBHOOK) {
     const rec = { kind: "workshop", event: EVENT.id, email: vals.email, name: vals.name, phone: vals.phone, role: vals.role, task: vals.task, source: vals.src, at };
-    const isHttps = String(env.LEAD_WEBHOOK).startsWith("https://");
-    const headers = { "content-type": "application/json", ...(isHttps && env.LEAD_WEBHOOK_SECRET ? { authorization: `Bearer ${env.LEAD_WEBHOOK_SECRET}` } : {}) };
-    ctx.wait(fetch(env.LEAD_WEBHOOK, { method: "POST", headers, body: JSON.stringify(rec), redirect: "manual", signal: AbortSignal.timeout(10000) }).catch((e) => console.error("workshop webhook", e?.message)));
+    ctx.wait(fetch(env.LEAD_WEBHOOK, { method: "POST", headers: webhookHeaders(env), body: JSON.stringify(rec), redirect: "manual", signal: AbortSignal.timeout(10000) }).catch((e) => console.error("workshop webhook", e?.message)));
   }
   ctx.wait(sendWorkshopEmails(env, vals));
   return thanksPage(env, ctx, vals.name);

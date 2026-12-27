@@ -76,13 +76,15 @@ export function sessionCookie(token, maxAge = SESSION_TTL) {
 }
 export const clearCookie = () => `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 
-export async function createSession(db, userId) {
+// Pass the pw_hash the caller has just checked or saved: the session is then only created while that is still the
+// account's password, in one statement, so a password reset that lands first wins. Returns null when it did.
+export async function createSession(db, userId, pwHash = null) {
   const token = randomToken(32);
   const csrf = randomToken(18);
   const exp = Math.floor(Date.now() / 1000) + SESSION_TTL;
-  await db.prepare("INSERT INTO sessions (id, user_id, csrf, expires_at) VALUES (?, ?, ?, ?)").bind(await sha256(token), userId, csrf, exp).run();
+  const r = await db.prepare("INSERT INTO sessions (id, user_id, csrf, expires_at) SELECT ?1, ?2, ?3, ?4 WHERE ?5 IS NULL OR EXISTS (SELECT 1 FROM users WHERE id = ?2 AND pw_hash = ?5)").bind(await sha256(token), userId, csrf, exp, pwHash).run();
   await db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(Math.floor(Date.now() / 1000)).run();
-  return token;
+  return r.meta?.changes ? token : null;
 }
 
 export async function getSession(db, request) {
@@ -176,7 +178,9 @@ export async function recordAccountFailure(db, email, threshold = LOCKOUT_THRESH
   const now = Math.floor(Date.now() / 1000);
   const cutoff = now - LOCKOUT_DECAY_SEC;
   // Atomic single-statement upsert avoids race conditions under concurrent login bursts and preserves an active lockout.
-  const row = await db.prepare(`
+  // The read and the upsert share one transaction, so only the call that finds no active lock can report justLocked.
+  const prior = db.prepare("SELECT locked_until FROM account_lockouts WHERE email = ?").bind(key);
+  const upsert = db.prepare(`
     INSERT INTO account_lockouts (email, failed_count, locked_until, lockout_count, updated_at)
     VALUES (?1, CASE WHEN ?4 <= 1 THEN 0 ELSE 1 END, CASE WHEN ?4 <= 1 THEN ?2 + ?5 ELSE 0 END, CASE WHEN ?4 <= 1 THEN 1 ELSE 0 END, ?2)
     ON CONFLICT(email) DO UPDATE SET
@@ -203,11 +207,13 @@ export async function recordAccountFailure(db, email, threshold = LOCKOUT_THRESH
       END,
       updated_at = ?2
     RETURNING failed_count, locked_until, lockout_count
-  `).bind(key, now, cutoff, threshold, LOCKOUT_BASE_SEC, Math.min(LOCKOUT_MAX_SEC, LOCKOUT_BASE_SEC * 2), LOCKOUT_MAX_SEC).first();
+  `).bind(key, now, cutoff, threshold, LOCKOUT_BASE_SEC, Math.min(LOCKOUT_MAX_SEC, LOCKOUT_BASE_SEC * 2), LOCKOUT_MAX_SEC);
+  const [before, after] = await db.batch([prior, upsert]);
+  const row = after.results[0];
   await db.prepare("DELETE FROM account_lockouts WHERE locked_until <= ?1 AND updated_at < ?2").bind(now, cutoff).run();
   const locked = !!row && row.locked_until > now;
   const durationSec = locked ? lockoutDuration(row.lockout_count) : 0;
-  const justLocked = locked && row.locked_until === now + durationSec;
+  const justLocked = locked && !(before.results[0]?.locked_until > now);
   return {
     locked,
     justLocked,
