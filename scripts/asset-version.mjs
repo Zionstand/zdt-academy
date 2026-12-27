@@ -2,15 +2,22 @@
 // Asset URLs carry ?v=<hash> and are cached for a year (public/_headers), so run this after editing any asset:
 //   npm run assets
 // npm test fails if the hash is stale, so a forgotten bump cannot ship.
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 export function assetHash() {
-  const dir = join(ROOT, "public/assets");
   const h = createHash("sha256");
-  for (const f of readdirSync(dir).sort()) { h.update(f); h.update(readFileSync(join(dir, f))); }
+  // Walks sub-folders too (public/assets/img holds the website photos).
+  const walk = (dir, rel = "") => {
+    for (const f of readdirSync(dir).sort()) {
+      const p = join(dir, f);
+      if (statSync(p).isDirectory()) walk(p, rel + f + "/");
+      else { h.update(rel + f); h.update(readFileSync(p)); }
+    }
+  };
+  walk(join(ROOT, "public/assets"));
   return h.digest("hex").slice(0, 10);
 }
 if (process.argv[1] && process.argv[1].endsWith("asset-version.mjs")) {
