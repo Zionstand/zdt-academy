@@ -58,6 +58,28 @@ export async function sendPlanWelcome(env, user, course) {
   }, { dedupe: `enrolled:${user.id}:${course.id}` }); // same key as the generic email, so a learner never gets both
 }
 
+// Learners an admin enrolled in the plan course who have had no welcome yet and have not started: a few per run, oldest
+// account first. Called when staff enrol everyone without a course, then by the daily cron until none are left.
+export const WELCOMES_PER_RUN = 20;
+export async function welcomePass(env, { limit = WELCOMES_PER_RUN } = {}) {
+  if (mailMode(env) === "off") return { sent: 0, left: 0, reason: "email not set up" };
+  const c = await env.DB.prepare("SELECT id, slug, title FROM courses WHERE slug = ? AND status = 'published'").bind(plan(env).slug).first();
+  if (!c) return { sent: 0, left: 0, reason: "course not published" };
+  const { results } = await env.DB.prepare(`SELECT u.id, u.email, u.name, u.email_token, u.email_opt_out
+    FROM enrollments e JOIN users u ON u.id = e.user_id
+    WHERE e.course_id = ? AND e.source = 'granted' AND u.role = 'student' AND u.email_opt_out = 0
+      AND NOT EXISTS (SELECT 1 FROM email_log x WHERE x.dedupe = 'enrolled:' || e.user_id || ':' || e.course_id)
+      AND NOT EXISTS (SELECT 1 FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = e.user_id AND l.course_id = e.course_id)
+    ORDER BY u.id`).bind(c.id).all();
+  let sent = 0;
+  for (const u of results.slice(0, limit)) {
+    const r = await sendPlanWelcome(env, u, c);
+    if (r === "sent") sent++;
+    else if (r !== "duplicate") break; // the provider is refusing or the email is turned off: the next run tries again
+  }
+  return { sent, left: results.length - sent };
+}
+
 // ---------- 2. midway, right after the 3rd lesson ----------
 export async function afterLessonDone(env, user, courseId, slug) {
   if (!isPlanCourse(env, slug)) return;

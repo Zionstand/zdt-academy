@@ -368,28 +368,42 @@ test("10. signing up from a course link enrols in a free course and sends paid c
   assert.deepEqual(enrolledIn("draft@x.io"), []);
 });
 
-test("11. admin enrols learners with no course: welcome sent, opt-outs not emailed, failures retried, others untouched", async () => {
+test("11. one press enrols everyone with no course; welcomes go out 20 a day, before any reminder", async () => {
   sql("DELETE FROM users WHERE role = 'student' AND id NOT IN (SELECT user_id FROM enrollments)");
-  for (const n of ["nc1", "nc2", "nc3"]) await signup(n, `${n}@x.io`);
-  sql("UPDATE users SET email_opt_out = 1 WHERE email = 'nc2@x.io'");
-  const removed = id("nc3@x.io"); // was in the course before, then removed by staff
-  sql(`INSERT INTO email_log (dedupe, user_id, to_email, template, subject, status) VALUES ('enrolled:${removed}:1', ${removed}, 'nc3@x.io', 'ai7_welcome', 's', 'sent')`);
-  const inCourse = (e) => sql(`SELECT course_id FROM enrollments WHERE user_id = ${id(e)}`).map((x) => x.course_id);
-  const others = () => sql("SELECT COUNT(*) AS n FROM enrollments e JOIN users u ON u.id = e.user_id WHERE u.email NOT LIKE 'nc%'")[0].n;
-  const before = others();
-  assert.match(await (await get("/admin/students", admin)).text(), /2 learners have no course/);
+  // 23 learners with no course: one opted out, one removed from the course by staff earlier.
+  sql(`INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role) VALUES ${Array.from({ length: 23 }, (_, i) => `('nc${i + 1}@x.io','N','x','x',1,'student')`).join(",")};
+    UPDATE users SET email_opt_out = 1 WHERE email = 'nc1@x.io';
+    INSERT INTO email_log (dedupe, user_id, to_email, template, subject, status) SELECT 'enrolled:' || id || ':1', id, email, 'ai7_welcome', 's', 'sent' FROM users WHERE email = 'nc2@x.io'`);
+  const count = (q) => sql(`SELECT COUNT(*) AS n FROM ${q}`)[0].n;
+  const others = "enrollments e JOIN users u ON u.id = e.user_id WHERE u.email NOT LIKE 'nc%'";
+  const enrolledNc = "enrollments e JOIN users u ON u.id = e.user_id WHERE u.email LIKE 'nc%' AND e.course_id = 1";
+  const mailed = (tpl) => count(`email_log WHERE template = '${tpl}' AND status = 'sent' AND to_email LIKE 'nc%' AND to_email != 'nc2@x.io'`);
+  const before = count(others);
+  assert.match(await (await get("/admin/students", admin)).text(), /22 learners have no course/);
   const ta = await csrfFor("/admin/students", admin), ti = await csrfFor("/admin/courses", inst);
   assert.equal((await post("/admin/enroll-no-course", { _csrf: ti }, { cookie: inst })).status, 404);
-
-  mailMode = "fail";
-  await post("/admin/enroll-no-course", { _csrf: ta }, { cookie: admin });
-  assert.deepEqual(inCourse("nc1@x.io"), []);
 
   mailMode = "ok";
   const r = await post("/admin/enroll-no-course", { _csrf: ta }, { cookie: admin });
   assert.doesNotMatch(await (await get("/admin/students", admin)).text(), /no course/);
-  assert.match(decodeURIComponent(r.headers.get("set-cookie")), /Enrolled 2 in AI Literacy. Welcome emails sent: 1./);
-  assert.deepEqual([inCourse("nc1@x.io"), inCourse("nc2@x.io"), inCourse("nc3@x.io")], [[1], [1], []]);
-  assert.deepEqual(sql("SELECT to_email FROM email_log WHERE template = 'ai7_welcome' AND status = 'sent' AND to_email IN ('nc1@x.io','nc2@x.io')").map((x) => x.to_email), ["nc1@x.io"]);
-  assert.equal(others(), before);
+  assert.match(decodeURIComponent(r.headers.get("set-cookie")), /Enrolled 22 in AI Literacy. Welcome emails sent now: 20. Still to send: 1,/);
+  assert.equal(count(enrolledNc), 22);
+  assert.equal(count(`${enrolledNc} AND u.email = 'nc2@x.io'`), 0); // removed earlier: left alone
+  assert.equal(count(others), before);
+  assert.equal(mailed("ai7_welcome"), 20);
+
+  // Two days later the last person is still waiting: the cron welcomes them, and does not remind them the same morning.
+  sql(`UPDATE enrollments SET created_at = datetime('now','-2 days') WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'nc%');
+    UPDATE email_log SET created_at = datetime('now','-2 days') WHERE to_email LIKE 'nc%'`);
+  mailMode = "fail"; // provider refuses: nobody is reminded or lost
+  await fetch(B + "/cdn-cgi/handler/scheduled?cron=0+7+*+*+*");
+  await new Promise((r) => setTimeout(r, 2000));
+  assert.equal(mailed("ai7_welcome"), 20);
+  mailMode = "ok";
+  await fetch(B + "/cdn-cgi/handler/scheduled?cron=0+7+*+*+*");
+  await new Promise((r) => setTimeout(r, 3000));
+  assert.equal(mailed("ai7_welcome"), 21);
+  assert.equal(mailed("ai7_reminder"), 20);
+  assert.equal(count("email_log WHERE to_email = 'nc23@x.io' AND template = 'ai7_reminder'"), 0);
+  assert.equal(count("email_log WHERE to_email = 'nc1@x.io'"), 0);
 });
