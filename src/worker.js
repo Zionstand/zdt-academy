@@ -57,6 +57,39 @@ function withFlash(request, res) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
 }
 
+// Cap POST body sizes before parsing formData/json/text so oversized bodies cannot exhaust the 128 MB isolate.
+function maxBodyBytes(path) {
+  if (path === "/admin/files/upload" || path === "/admin/funnel/guide") return 55 * 1024 * 1024;
+  if (path === "/webhooks/paystack") return 100 * 1024;
+  if (path.startsWith("/admin/")) return 512 * 1024;
+  return 64 * 1024;
+}
+
+// Enforce maxBodyBytes on both declared Content-Length (fast path) and actual streamed bytes (chunked/HTTP2 without Content-Length).
+async function capRequestBody(request, limit) {
+  const rawCl = request.headers.get("content-length");
+  if (rawCl !== null) {
+    const cl = Number(rawCl);
+    if (Number.isFinite(cl) && cl > limit) return null;
+    if (limit > 512 * 1024 && Number.isFinite(cl) && cl >= 0) return request;
+  }
+  if (!request.body) return request;
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) { await reader.cancel().catch(() => {}); return null; }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+  return new Request(request.url, { method: request.method, headers: request.headers, body: out });
+}
+
 const app = {
   async fetch(request, env, exec) {
     return withFlash(request, await app.handle(request, env, exec));
@@ -95,12 +128,12 @@ const app = {
         if ((m = path.match(/^\/learners\/([a-z0-9]{6,12})$/))) return B.publicProfile(env, ctx, m[1]);
         if (path === "/login") return session ? redirect("/dashboard") : S.loginPage(ctx, { next: url.searchParams.get("next") || "" });
         if (path === "/signup") return session ? redirect("/dashboard") : S.signupPage(ctx, { next: url.searchParams.get("next") || "" });
-        if (path === "/setup") return S.setupGet(env, ctx, url, false);
-        if (path === "/reset") return S.setupGet(env, ctx, url, true);
+        if (path === "/setup") return S.setupGet(request, env, ctx, url, false);
+        if (path === "/reset") return S.setupGet(request, env, ctx, url, true);
         if (path === "/forgot") return session ? redirect("/account") : S.forgotPage(env, ctx);
         if (path === "/email/off") return emailOff(env, ctx, url, false);
         if (path === "/rewards/starter-guide") return N.guideDownload(env, ctx);
-        if (path === "/payment/callback") return P.callback(env, ctx, url);
+        if (path === "/payment/callback") return P.callback(env, ctx, url, request);
         if (path === "/orders" && session) return P.myOrders(env, ctx);
         if (!session) return path === "/badges" || path === "/dashboard" || path === "/orders" || path === "/account" || path.startsWith("/admin") ? needLogin() : S.notFound(ctx);
         if (path === "/dashboard") return S.dashboard(env, ctx);
@@ -111,6 +144,11 @@ const app = {
       }
 
       if (method === "POST") {
+        // Reject unauthenticated/cross-origin/student POSTs to /admin/* before reading or buffering any upload body.
+        if (path.startsWith("/admin/") && (!session || !A.originOk(request) || session.user.role === "student")) return forbidden();
+        const capped = await capRequestBody(request, maxBodyBytes(path));
+        if (!capped) return text("Request too large", 413);
+        request = capped;
         if (path === "/login") return S.loginPost(request, env, ctx);
         if (path === "/signup") return S.signupPost(request, env, ctx);
         if (path === "/setup") return S.setupPost(request, env, ctx, false);
@@ -178,7 +216,7 @@ function errorPage() {
 
 async function emailOff(env, ctx, url, post) {
   const id = url.searchParams.get("u") || "", t = url.searchParams.get("t") || "";
-  const box = (h) => render({ ...ctx, title: "Email settings | Zionstand Academy", robots: "noindex", body: `<div class="authbox"><div class="card">${h}</div></div>` });
+  const box = (h) => render({ ...ctx, title: "Email settings | Zionstand Academy", robots: "noindex", headers: { "referrer-policy": "no-referrer" }, body: `<div class="authbox"><div class="card">${h}</div></div>` });
   if (post) {
     const u = await M.optOutUser(env, id, t);
     if (!u) return text("This link is not valid.", 400);

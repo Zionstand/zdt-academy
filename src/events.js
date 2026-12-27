@@ -155,7 +155,7 @@ export async function eventPage(env, ctx, slug, url, done = null) {
 function signupForm(ctx, e, url, err = "", v = {}) {
   const u = ctx.session?.user;
   const src = String(url?.searchParams?.get("src") || v.source || "").replace(/[^\w-]/g, "").slice(0, 40);
-  return `${err ? `<div class="flash err" role="alert">${esc(err)}</div>` : ""}<form method="post" action="/events/${esc(e.slug)}/register">${ctx.session ? csrf(ctx.session) : ""}<input type="hidden" name="source" value="${esc(src)}">
+  return `${err ? `<div class="flash err" role="alert">${esc(err)}</div>` : ""}<form method="post" action="/events/${esc(e.slug)}/register">${ctx.session ? csrf(ctx.session) : ""}<input type="hidden" name="source" value="${esc(src)}"><div class="hp" aria-hidden="true"><label for="ev-web">Leave this empty</label><input id="ev-web" type="text" name="website" tabindex="-1" autocomplete="off"></div>
 <label for="ev-name">Your name</label><input id="ev-name" type="text" name="name" value="${esc(v.name ?? u?.name ?? "")}" maxlength="100" autocomplete="name" required>
 <label for="ev-email">Email</label><input id="ev-email" type="email" name="email" value="${esc(v.email ?? u?.email ?? "")}" maxlength="200" autocomplete="email" required${u ? " readonly" : ""}>
 <label for="ev-phone">WhatsApp number (optional)</label><input id="ev-phone" type="text" name="phone" value="${esc(v.phone ?? "")}" maxlength="30" autocomplete="tel" placeholder="For a reminder on the day">
@@ -171,6 +171,7 @@ export async function registerPost(request, env, ctx, slug) {
   if (ctx.session && !A.csrfOk(ctx.session, f)) return new Response("Forbidden", { status: 403 });
   const name = String(f.get("name") || "").trim().slice(0, 100), phone = String(f.get("phone") || "").replace(/[^\d+ ]/g, "").slice(0, 30), source = String(f.get("source") || "").replace(/[^\w-]/g, "").slice(0, 40), consent = f.get("consent") === "1";
   const email = ctx.session ? ctx.session.user.email : String(f.get("email") || "").trim().toLowerCase();
+  if (!ctx.session && String(f.get("website") || "").trim()) return eventPage(env, { ...ctx, flash: { type: "ok", text: "You are registered. Check your email for the confirmation." } }, slug, url, { name: name || "friend", email, hideJoin: true });
   const again = (msg) => render({ ...ctx, status: 400, title: e.title, robots: "noindex", body: `<section class="ch ch--paper"><div class="wrap narrow"><div class="regform"><header class="regform-h"><p class="micro">Register</p><h2>${esc(e.title)}</h2><p class="mono small">${esc(whenText(e))}</p></header>${signupForm(ctx, e, url, msg, { name, email, phone, source, consent })}</div></div></section>` });
   if (e.ends_at < nowIso()) return back(`/events/${slug}`, "", "This event has ended.");
   if (e.register_url || e.price_ngn > 0) return redirect(`/events/${slug}`);
@@ -180,11 +181,13 @@ export async function registerPost(request, env, ctx, slug) {
   if (!consent) return again("Please tick the box so we can send you the joining details and reminders.");
   const key = `event:${A.clientIp(request)}`;
   if (!ctx.session && (await A.rateLimited(env.DB, key, 30, 3600))) return again("Too many sign-ups from this connection. Please try again in an hour.");
+  const emKey = `eve:${email}`;
+  if (!ctx.session && (await A.rateLimited(env.DB, emKey, 5, 3600))) return eventPage(env, { ...ctx, flash: { type: "ok", text: "You are registered. Check your email for the confirmation." } }, slug, url, { name, email, hideJoin: true });
   const existing = await env.DB.prepare("SELECT * FROM event_signups WHERE event_id = ? AND email = ?").bind(e.id, email).first();
   if (!existing) {
     if (e.capacity > 0 && (await countFor(env, e.id)) >= e.capacity) return back(`/events/${slug}`, "", "Sorry, this event just filled up.");
     await env.DB.prepare("INSERT INTO event_signups (event_id, user_id, name, email, phone, source, consent_at) VALUES (?,?,?,?,?,?,datetime('now')) ON CONFLICT(event_id, email) DO NOTHING").bind(e.id, ctx.session?.user.id || null, name, email, phone, source).run();
-    if (!ctx.session) await A.recordFailure(env.DB, key);
+    if (!ctx.session) { await A.recordFailure(env.DB, key); await A.recordFailure(env.DB, emKey); }
     later(ctx, sendTemplate(env, "event_registered", { id: ctx.session?.user.id || null, name, email }, { event: e.title, when: whenText(e), where: e.location, link: e.join_url || `${siteUrl(env)}/events/${e.slug}` }, { dedupe: `event:${e.id}:${email}` }));
   }
   // Signed in: the address is theirs, so show the join link. Not signed in: anyone can type any address, so the
@@ -232,10 +235,16 @@ export async function adminEventEditor(env, ctx, subnav, id) {
   const e = id ? await env.DB.prepare("SELECT * FROM events WHERE id = ?").bind(id).first() : blank;
   if (!e) return null;
   const sd = e.starts_at ? datePart(e.starts_at) : "", st = e.starts_at ? timePart(e.starts_at) : "11:00", et = e.ends_at ? timePart(e.ends_at) : "12:00", ed = e.ends_at ? datePart(e.ends_at) : "";
+  const admin = ctx.session.user.role === "admin";
   let regs = "";
   if (id) {
-    const { results } = await env.DB.prepare("SELECT * FROM event_signups WHERE event_id = ? ORDER BY created_at DESC LIMIT 500").bind(id).all();
-    regs = `<div class="row sb" style="margin:36px 0 12px"><h2>Registrations (${results.length}${e.capacity ? " of " + e.capacity : ""})</h2>${results.length ? `<a class="btn sec sm" href="/admin/events/${id}/registrations.csv">Download CSV</a>` : ""}</div><table><tr><th>Name</th><th>Email</th><th>WhatsApp</th><th>Source</th><th>Registered</th></tr>${results.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.email)}</td><td>${esc(r.phone)}</td><td>${esc(r.source)}</td><td class="small">${esc(r.created_at)}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No one yet.</td></tr>`}</table>`;
+    if (admin) {
+      const { results } = await env.DB.prepare("SELECT * FROM event_signups WHERE event_id = ? ORDER BY created_at DESC LIMIT 500").bind(id).all();
+      regs = `<div class="row sb" style="margin:36px 0 12px"><h2>Registrations (${results.length}${e.capacity ? " of " + e.capacity : ""})</h2>${results.length ? `<a class="btn sec sm" href="/admin/events/${id}/registrations.csv">Download CSV</a>` : ""}</div><table><tr><th>Name</th><th>Email</th><th>WhatsApp</th><th>Source</th><th>Registered</th></tr>${results.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.email)}</td><td>${esc(r.phone)}</td><td>${esc(r.source)}</td><td class="small">${esc(r.created_at)}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No one yet.</td></tr>`}</table>`;
+    } else {
+      const n = await countFor(env, id);
+      regs = `<div class="row sb" style="margin:36px 0 12px"><h2>Registrations (${n}${e.capacity ? " of " + e.capacity : ""})</h2></div><p class="small muted">Registrant contact lists are admin-only.</p>`;
+    }
   }
   const opt = (v, cur, label) => `<option value="${v}"${v === cur ? " selected" : ""}>${esc(label)}</option>`;
   const body = wrap(`${subnav("/admin/events")}<p class="small"><a href="/admin/events">&larr; Events</a></p><form method="post" action="/admin/events/save">${csrf(ctx.session)}<input type="hidden" name="id" value="${esc(e.id)}">
@@ -251,7 +260,7 @@ export async function adminEventEditor(env, ctx, subnav, id) {
 <label for="ev-sum">One-line summary</label><input id="ev-sum" type="text" name="summary" value="${esc(e.summary)}" maxlength="300">
 <label for="ev-desc">Description (Markdown)</label><textarea id="ev-desc" name="description_md" class="md" style="min-height:220px">${esc(e.description_md)}</textarea>
 <p class="small muted" style="margin-top:8px">Paid events show the price and ask people to email info@zionstand.com until online event payment is added.</p>
-<p style="margin-top:16px"><button class="btn" type="submit">Save</button></p></form>${regs}${id ? `<form method="post" action="/admin/events/delete" data-confirm="Delete this event and its registrations permanently? To keep the record, set it to Cancelled instead." style="margin-top:40px">${csrf(ctx.session)}<input type="hidden" name="id" value="${id}"><button class="btn bad sm" type="submit">Delete event</button></form>` : ""}`);
+<p style="margin-top:16px"><button class="btn" type="submit">Save</button></p></form>${regs}${id && admin ? `<form method="post" action="/admin/events/delete" data-confirm="Delete this event and its registrations permanently? To keep the record, set it to Cancelled instead." style="margin-top:40px">${csrf(ctx.session)}<input type="hidden" name="id" value="${id}"><button class="btn bad sm" type="submit">Delete event</button></form>` : ""}`);
   return render({ ...ctx, title: "Edit event | Academy", robots: "noindex", body, extraCss: EVENTS_CSS });
 }
 
@@ -298,5 +307,5 @@ export async function registrationsCsv(env, id) {
   const { results } = await env.DB.prepare("SELECT name, email, phone, source, created_at FROM event_signups WHERE event_id = ? ORDER BY created_at").bind(id).all();
   const cell = (s) => { let v = String(s ?? ""); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
   const csv = ["name,email,whatsapp,source,registered_at", ...results.map((r) => [r.name, r.email, r.phone, r.source, r.created_at].map(cell).join(","))].join("\n");
-  return new Response(csv, { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${e.slug}-registrations.csv"`, "cache-control": "no-store" } });
+  return new Response(csv, { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${e.slug}-registrations.csv"`, "cache-control": "no-store", "x-content-type-options": "nosniff", "x-robots-tag": "noindex" } });
 }
