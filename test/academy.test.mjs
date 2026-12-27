@@ -148,6 +148,13 @@ test("3. opt-out holds for badge and midway emails; skipped and failed sends can
   await post("/admin/enroll", { _csrf: ta, course_id: "1", email: "ada@x.io" }, { cookie: admin });
   await new Promise((r) => setTimeout(r, 800));
   assert.equal(sql(`SELECT COUNT(*) AS n FROM email_log WHERE template = 'ai7_welcome' AND status = 'sent'`)[0].n, 1);
+  // spam checks: text version, sender identity, and every link in the HTML on our own domain
+  const m = sentMail[sentMail.length - 1];
+  assert.match(m.text, /Lagos, Nigeria/);
+  assert.match(m.html, /You are receiving this because/);
+  const hosts = [...m.html.matchAll(/(?:href|src)="https?:\/\/([^/"]+)/g)].map((x) => x[1]);
+  assert.ok(hosts.length > 0);
+  for (const h of hosts) assert.match(h, /(^|\.)zionstand\.com$/);
 });
 
 test("4. certificate on the last action (toggleComplete, reviewSave); quiz 2 of 3 = 67% passes a 67% mark", async () => {
