@@ -162,6 +162,7 @@ const app = {
     if (!env.DB) return;
     // The finish-by email runs first so a learner who gets it is not also sent a lesson reminder the same morning.
     exec.waitUntil(N.finishByPass(env).then((r) => console.log("finish-by", JSON.stringify(r))).catch((e) => console.error("finish-by failed", e?.stack || e?.message))
+      .then(() => N.welcomePass(env)).then((r) => console.log("welcomes", JSON.stringify(r))).catch((e) => console.error("welcomes failed", e?.stack || e?.message))
       .then(() => M.dailyReminders(env)).then((r) => console.log("daily reminders", JSON.stringify(r))).catch((e) => console.error("daily reminders failed", e?.stack || e?.message)));
   },
 };
