@@ -136,13 +136,52 @@ ${await F.lessonFilesPanel(env, ctx, l)}
   return render({ ...ctx, title: "Edit lesson | Academy", robots: "noindex", body, script: PREVIEW_JS + F.IMAGE_INSERT_JS });
 }
 
+// ---------- people who signed up but never joined a course ----------
+// Enrolled in small batches with the welcome email, so one press stays well inside the provider's daily email limit.
+// The CAST matters: D1 binds numbers as floats, which would build "enrolled:7:1.0".
+// Anyone who was in the starter course before and was removed (their welcome is in email_log) is left alone.
+const NO_COURSE_BATCH = 20;
+const NO_COURSE = `u.role = 'student' AND NOT EXISTS (SELECT 1 FROM enrollments e WHERE e.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM email_log x WHERE x.dedupe = 'enrolled:' || u.id || ':' || CAST(?1 AS INTEGER))`;
+const starterCourse = (env) => env.DB.prepare("SELECT id, slug, title FROM courses WHERE slug = ? AND status = 'published' AND price_ngn = 0").bind(N.plan(env).slug).first();
+
+async function noCoursePanel(env, ctx) {
+  const c = await starterCourse(env);
+  const n = c ? (await env.DB.prepare(`SELECT COUNT(*) AS n FROM users u WHERE ${NO_COURSE}`).bind(c.id).first()).n : 0;
+  if (!n) return "";
+  const batch = Math.min(n, NO_COURSE_BATCH);
+  return `<div class="card" style="margin-bottom:18px"><h2 style="font-size:1.2rem">${n} ${n === 1 ? "learner has" : "learners have"} no course</h2><p class="muted small" style="margin:6px 0 12px">They created an account but never joined a course. This enrols the oldest ${batch} in ${esc(c.title)} and sends each a welcome email, except those who turned emails off.${n > batch ? " Press again for the next group." : ""}</p><form method="post" action="/admin/enroll-no-course" data-confirm="Enrol ${batch} in ${esc(c.title)} and email them?">${csrf(ctx.session)}<button class="btn sm" type="submit">Enrol ${batch} now</button></form></div>`;
+}
+
+async function enrollNoCourse(env, ctx) {
+  const c = await starterCourse(env);
+  if (!c) return back("/admin/students", "", "The free starter course is not open, so no one was enrolled.");
+  const { results } = await env.DB.prepare(`SELECT u.id, u.email, u.name, u.email_token, u.email_opt_out FROM users u WHERE ${NO_COURSE} ORDER BY u.id LIMIT ${NO_COURSE_BATCH}`).bind(c.id).all();
+  let enrolled = 0, sent = 0, failed = false;
+  for (const u of results) {
+    const ins = await env.DB.prepare("INSERT INTO enrollments (user_id, course_id, source) VALUES (?, ?, 'granted') ON CONFLICT(user_id, course_id) DO NOTHING").bind(u.id, c.id).run();
+    if (!ins.meta?.changes) continue; // joined a moment ago, or a double press
+    const res = u.email_opt_out ? "skipped" : await N.sendPlanWelcome(env, u, c);
+    if (res === "failed") { // for example the daily limit: put this person back so the next press tries again
+      await env.DB.prepare("DELETE FROM enrollments WHERE user_id = ? AND course_id = ?").bind(u.id, c.id).run();
+      failed = true;
+      break;
+    }
+    enrolled++;
+    if (res === "sent") sent++;
+  }
+  await audit(env, ctx.session.user.id, "no_course_enrolled", `${enrolled} -> course ${c.id}, ${sent} emailed`);
+  const done = `Enrolled ${enrolled} in ${c.title}. Welcome emails sent: ${sent}.`;
+  return failed ? back("/admin/students", "", `${done} Then an email failed, so we stopped. See Emails for the reason and try again later.`) : back("/admin/students", done);
+}
+
 async function studentsPage(env, ctx, url) {
   const pa = pageArgs(url), where = pa.q ? "WHERE (u.email LIKE ?1 ESCAPE '\\' OR u.name LIKE ?1 ESCAPE '\\')" : "";
   const bind = pa.q ? [pa.like] : [];
   const total = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM users u ${where}`).bind(...bind).first()).n;
   const { results } = await env.DB.prepare(`SELECT u.id, u.email, u.name, u.role, u.phone, u.created_at, (SELECT COUNT(*) FROM enrollments e WHERE e.user_id=u.id) AS courses, (SELECT COUNT(*) FROM progress p WHERE p.user_id=u.id) AS done FROM users u ${where} ORDER BY u.id DESC LIMIT ${pa.per} OFFSET ${pa.offset}`).bind(...bind).all();
   const admin = ctx.session.user.role === "admin";
-  return render({ ...ctx, title: "Students | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path, ctx.session.user.role)}<h1 style="font-size:2rem;margin-bottom:6px">People</h1><p class="muted" style="margin-bottom:16px">Forgot-password help: create a reset link and send it to the person. It works once for 24 hours.</p>${searchBox("/admin/students", pa.q, "Search name or email")}<table><tr><th>Name</th><th>Role</th><th>Courses</th><th>Lessons done</th><th>Joined</th>${admin ? "<th></th>" : ""}</tr>${results.map((u) => `<tr><td>${esc(u.name)}<div class="small muted">${esc(u.email)}</div>${u.phone ? `<div class="small muted mono">WhatsApp ${esc(u.phone)}</div>` : ""}</td><td>${esc(u.role)}</td><td>${u.courses}</td><td>${u.done}</td><td class="small">${esc(u.created_at.slice(0, 10))}</td>${admin ? `<td><form method="post" action="/admin/reset-link">${csrf(ctx.session)}<input type="hidden" name="id" value="${u.id}"><button class="btn sec sm" type="submit">Reset link</button></form></td>` : ""}</tr>`).join("") || '<tr><td colspan="6" class="muted">No one yet.</td></tr>'}</table>${pager("/admin/students", pa, total)}`) });
+  return render({ ...ctx, title: "Students | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path, ctx.session.user.role)}<h1 style="font-size:2rem;margin-bottom:6px">People</h1><p class="muted" style="margin-bottom:16px">Forgot-password help: create a reset link and send it to the person. It works once for 24 hours.</p>${admin ? await noCoursePanel(env, ctx) : ""}${searchBox("/admin/students", pa.q, "Search name or email")}<table><tr><th>Name</th><th>Role</th><th>Courses</th><th>Lessons done</th><th>Joined</th>${admin ? "<th></th>" : ""}</tr>${results.map((u) => `<tr><td>${esc(u.name)}<div class="small muted">${esc(u.email)}</div>${u.phone ? `<div class="small muted mono">WhatsApp ${esc(u.phone)}</div>` : ""}</td><td>${esc(u.role)}</td><td>${u.courses}</td><td>${u.done}</td><td class="small">${esc(u.created_at.slice(0, 10))}</td>${admin ? `<td><form method="post" action="/admin/reset-link">${csrf(ctx.session)}<input type="hidden" name="id" value="${u.id}"><button class="btn sec sm" type="submit">Reset link</button></form></td>` : ""}</tr>`).join("") || '<tr><td colspan="6" class="muted">No one yet.</td></tr>'}</table>${pager("/admin/students", pa, total)}`) });
 }
 
 async function teamPage(env, ctx, url, link = "") {
@@ -208,6 +247,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
       await audit(env, ctx.session.user.id, "access_granted", `${email} -> course ${cid}`);
       return back(`/admin/courses/${cid}`, "Access granted.");
     }
+    if (path === "/admin/enroll-no-course") return role === "admin" ? enrollNoCourse(env, ctx) : notFound(ctx);
     if (path === "/admin/unenroll") {
       const cid = int(f.get("course_id")), uid = int(f.get("user_id"));
       await env.DB.prepare("DELETE FROM enrollments WHERE user_id = ? AND course_id = ?").bind(uid, cid).run();

@@ -367,3 +367,29 @@ test("10. signing up from a course link enrols in a free course and sends paid c
   await join("draft@x.io", "/courses/draftc");
   assert.deepEqual(enrolledIn("draft@x.io"), []);
 });
+
+test("11. admin enrols learners with no course: welcome sent, opt-outs not emailed, failures retried, others untouched", async () => {
+  sql("DELETE FROM users WHERE role = 'student' AND id NOT IN (SELECT user_id FROM enrollments)");
+  for (const n of ["nc1", "nc2", "nc3"]) await signup(n, `${n}@x.io`);
+  sql("UPDATE users SET email_opt_out = 1 WHERE email = 'nc2@x.io'");
+  const removed = id("nc3@x.io"); // was in the course before, then removed by staff
+  sql(`INSERT INTO email_log (dedupe, user_id, to_email, template, subject, status) VALUES ('enrolled:${removed}:1', ${removed}, 'nc3@x.io', 'ai7_welcome', 's', 'sent')`);
+  const inCourse = (e) => sql(`SELECT course_id FROM enrollments WHERE user_id = ${id(e)}`).map((x) => x.course_id);
+  const others = () => sql("SELECT COUNT(*) AS n FROM enrollments e JOIN users u ON u.id = e.user_id WHERE u.email NOT LIKE 'nc%'")[0].n;
+  const before = others();
+  assert.match(await (await get("/admin/students", admin)).text(), /2 learners have no course/);
+  const ta = await csrfFor("/admin/students", admin), ti = await csrfFor("/admin/courses", inst);
+  assert.equal((await post("/admin/enroll-no-course", { _csrf: ti }, { cookie: inst })).status, 404);
+
+  mailMode = "fail";
+  await post("/admin/enroll-no-course", { _csrf: ta }, { cookie: admin });
+  assert.deepEqual(inCourse("nc1@x.io"), []);
+
+  mailMode = "ok";
+  const r = await post("/admin/enroll-no-course", { _csrf: ta }, { cookie: admin });
+  assert.doesNotMatch(await (await get("/admin/students", admin)).text(), /no course/);
+  assert.match(decodeURIComponent(r.headers.get("set-cookie")), /Enrolled 2 in AI Literacy. Welcome emails sent: 1./);
+  assert.deepEqual([inCourse("nc1@x.io"), inCourse("nc2@x.io"), inCourse("nc3@x.io")], [[1], [1], []]);
+  assert.deepEqual(sql("SELECT to_email FROM email_log WHERE template = 'ai7_welcome' AND status = 'sent' AND to_email IN ('nc1@x.io','nc2@x.io')").map((x) => x.to_email), ["nc1@x.io"]);
+  assert.equal(others(), before);
+});
