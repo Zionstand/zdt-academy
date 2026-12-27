@@ -71,7 +71,7 @@ This notice explains how ${OWNER} uses personal data in Zionstand Academy. We pr
 - **Event and workshop sign-ups:** your name, email address and, if you give them, your WhatsApp number, role, the task you want help with, where you heard about us, and when you agreed to be contacted.
 - **Email records:** which emails we sent you and whether they were delivered, and your reminder preference.
 - **Files staff upload:** lesson images, worksheets and other course resources. Learners do not upload files to us.
-- **Technical data:** your IP address for security and rate limiting, and a login cookie that keeps you signed in. We do not use advertising or tracking cookies in the Academy.
+- **Technical data:** your IP address for security and rate limiting, a login cookie that keeps you signed in, and a cookie that remembers for 7 days the last course page you opened before signing up, so we can enrol you in it. We do not use advertising or tracking cookies in the Academy.
 
 ## Why we use it
 

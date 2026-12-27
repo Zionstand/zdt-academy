@@ -3,7 +3,7 @@ import { esc, redirect } from "../shared/html.js";
 import * as A from "../shared/auth.js";
 import { renderMarkdown } from "../shared/markdown.js";
 import { render, csrf, videoEmbed, ngn, nonce } from "./ui.js";
-import { payCta, payFormHosts, payEnabled } from "./pay.js";
+import { payCta, payFormHosts, payEnabled, checkout } from "./pay.js";
 import { certificateFor } from "./learning.js";
 import { linkedinButtons } from "./linkedin.js";
 import { sendTemplate, siteUrl, later, mailMode } from "./mail.js";
@@ -212,8 +212,36 @@ export async function loginPost(request, env, ctx) {
   return redirect(next, 303, { "set-cookie": A.sessionCookie(token) });
 }
 
-export function signupPage(ctx, { next = "", msg = "", v = {}, status = 200 } = {}) {
-  return render({ ...ctx, status, title: "Create your account | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Create your free account</h1><p class="muted small" style="margin-top:6px">Free courses are open to everyone.</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/signup"><input type="hidden" name="next" value="${esc(next)}"><label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" autocomplete="name" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required><label for="ph">WhatsApp number <small class="muted">(optional, for class reminders)</small></label><input id="ph" type="tel" name="phone" value="${esc(v.phone || "")}" inputmode="tel" autocomplete="tel" placeholder="+234 803 000 0000" maxlength="30"><label for="p">Password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label class="check"><input type="checkbox" name="consent" value="1"${v.consent ? " checked" : ""} required> <span>I agree to the <a href="/terms" target="_blank" rel="noopener">terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy notice</a>, and to get emails about my courses. I can turn off reminders at any time in my account.</span></label><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><p style="margin-top:20px"><button class="btn" type="submit">Create account</button></p></form><p class="small muted" style="margin-top:16px">Already registered? <a href="/login${next ? "?next=" + encodeURIComponent(next) : ""}">Log in</a></p>`) });
+// ---------- which course a sign-up is for ----------
+// A course page or lesson opened while logged out is remembered in a cookie for a week, so sign-up still knows the
+// course when the visitor gets there another way ("Start free" in the header, the home page, or a visit days later).
+export const COURSE_COOKIE = "__Host-course";
+const courseCookie = (slug, maxAge) => `${COURSE_COOKIE}=${slug}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+export function rememberCourse(ctx, res, slug) {
+  if (ctx.session || res.status === 404) return res;
+  const h = new Headers(res.headers);
+  h.append("set-cookie", courseCookie(slug, 60 * 60 * 24 * 7));
+  return new Response(res.body, { status: res.status, headers: h });
+}
+// "/courses/<slug>" and "/learn/<slug>/...", with or without a query string such as ?utm_source=...
+async function courseFromPath(env, path) {
+  const m = /^\/(?:courses|learn)\/([a-z0-9-]{1,120})(?:[/?#]|$)/.exec(path || "");
+  return m ? env.DB.prepare("SELECT slug, title, price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(m[1]).first() : null;
+}
+// A "next" in the link wins. The remembered course only fills in when the link names no destination.
+export async function signupGet(request, env, ctx, next) {
+  const slug = next ? "" : A.parseCookies(request)[COURSE_COOKIE] || "";
+  if (/^[a-z0-9-]{1,120}$/.test(slug) && (await courseFromPath(env, `/courses/${slug}`))) next = `/courses/${slug}`;
+  return signupPage(env, ctx, { next });
+}
+
+export async function signupPage(env, ctx, { next = "", msg = "", v = {}, status = 200 } = {}) {
+  const c = await courseFromPath(env, next);
+  const pays = !!c && c.price_ngn > 0;
+  const intro = !c ? "Free courses are open to everyone."
+    : `${pays ? `You are joining <b>${esc(c.title)}</b> (${ngn(c.price_ngn)}). ${payEnabled(env) ? `Next step: secure payment by Paystack. Read our <a href="/refunds" target="_blank" rel="noopener">refund policy</a> before you pay.` : "Create your account first, then request access on the course page."}` : `You are joining <b>${esc(c.title)}</b>, free. We enrol you as soon as your account is ready.`} <a href="/signup?next=%2Fdashboard">Just create an account</a>`;
+  const button = !c ? "Create account" : !pays ? "Create account and start" : payEnabled(env) ? "Create account and pay" : "Create account";
+  return render({ ...ctx, status, formHosts: pays ? payFormHosts(env) : "", title: "Create your account | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Create your free account</h1><p class="muted small" style="margin-top:6px">${intro}</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/signup"><input type="hidden" name="next" value="${esc(next)}"><label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" autocomplete="name" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required><label for="ph">WhatsApp number <small class="muted">(optional, for class reminders)</small></label><input id="ph" type="tel" name="phone" value="${esc(v.phone || "")}" inputmode="tel" autocomplete="tel" placeholder="+234 803 000 0000" maxlength="30"><label for="p">Password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label class="check"><input type="checkbox" name="consent" value="1"${v.consent ? " checked" : ""} required> <span>I agree to the <a href="/terms" target="_blank" rel="noopener">terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy notice</a>, and to get emails about my courses. I can turn off reminders at any time in my account.</span></label><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><p style="margin-top:20px"><button class="btn" type="submit">${button}</button></p></form><p class="small muted" style="margin-top:16px">Already registered? <a href="/login${next ? "?next=" + encodeURIComponent(next) : ""}">Log in</a></p>`) });
 }
 
 export async function signupPost(request, env, ctx) {
@@ -224,35 +252,39 @@ export async function signupPost(request, env, ctx) {
   const v = { name, email, phone, consent };
   if (f.get("website")) return redirect("/");
   const k = "su:" + A.clientIp(request);
-  if (await A.rateLimited(env.DB, k, 6, 3600)) return signupPage(ctx, { next, v, msg: "Too many sign-ups from this network. Try again in an hour.", status: 429 });
-  if (!name) return signupPage(ctx, { next, v, msg: "Enter your name.", status: 400 });
-  if (!A.emailOk(email)) return signupPage(ctx, { next, v, msg: "Enter a valid email address.", status: 400 });
+  if (await A.rateLimited(env.DB, k, 6, 3600)) return signupPage(env, ctx, { next, v, msg: "Too many sign-ups from this network. Try again in an hour.", status: 429 });
+  if (!name) return signupPage(env, ctx, { next, v, msg: "Enter your name.", status: 400 });
+  if (!A.emailOk(email)) return signupPage(env, ctx, { next, v, msg: "Enter a valid email address.", status: 400 });
   const prob = A.passwordProblem(pw);
-  if (prob) return signupPage(ctx, { next, v, msg: prob, status: 400 });
-  if (phone && !/^\+?[0-9 ()-]{7,30}$/.test(phone)) return signupPage(ctx, { next, v, msg: "Enter a WhatsApp number with digits only, like +234 803 000 0000, or leave it empty.", status: 400 });
-  if (!consent) return signupPage(ctx, { next, v, msg: "Please tick the box to agree to the terms and privacy notice.", status: 400 });
+  if (prob) return signupPage(env, ctx, { next, v, msg: prob, status: 400 });
+  if (phone && !/^\+?[0-9 ()-]{7,30}$/.test(phone)) return signupPage(env, ctx, { next, v, msg: "Enter a WhatsApp number with digits only, like +234 803 000 0000, or leave it empty.", status: 400 });
+  if (!consent) return signupPage(env, ctx, { next, v, msg: "Please tick the box to agree to the terms and privacy notice.", status: 400 });
   await A.recordFailure(env.DB, k);
-  if (await env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first()) return signupPage(ctx, { next, v, msg: "That email already has an account. Try logging in.", status: 409 });
+  if (await env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first()) return signupPage(env, ctx, { next, v, msg: "That email already has an account. Try logging in.", status: 409 });
   const h = await A.hashPassword(pw, iters(env));
   const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role, phone, consent_at) VALUES (?, ?, ?, ?, ?, 'student', ?, datetime('now'))").bind(email, name, h.hash, h.salt, h.iterations, phone).run();
   await audit(env, r.meta.last_row_id, "signup", email);
   await later(ctx, sendTemplate(env, "welcome", { id: r.meta.last_row_id, email, name }, { link: `${siteUrl(env)}/` }, { dedupe: `welcome:${r.meta.last_row_id}` }));
-  const cookie = { "set-cookie": A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id)) };
-  // Signed up from a free course page: enrol straight away and open Lesson 1. Paid courses never auto-enrol.
-  const m = /^\/courses\/([a-z0-9-]{1,120})\/?$/.exec(next);
-  if (m) {
-    try {
-      const c = await env.DB.prepare("SELECT price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(m[1]).first();
-      if (c && !(c.price_ngn > 0)) {
-        const res = await enroll(env, { ...ctx, session: { user: { id: r.meta.last_row_id, email, name, role: "student" } } }, m[1]);
-        const to = res.headers.get("location");
-        if (to && to.startsWith("/")) return redirect(to, 303, cookie);
-      }
-    } catch (e) {
-      console.error("signup auto-enrol failed", m[1], e && e.message); // the account exists: still sign them in
+  const cookie = A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id));
+  const go = (to) => {
+    const res = redirect(to, 303, { "set-cookie": cookie });
+    res.headers.append("set-cookie", courseCookie("", 0));
+    return res;
+  };
+  // Signed up for a course: a free one enrols straight away and opens the lesson; a paid one goes on to its checkout
+  // and never enrols before payment.
+  try {
+    const c = await courseFromPath(env, next);
+    const as = { ...ctx, session: { user: { id: r.meta.last_row_id, email, name, role: "student" } } };
+    if (c && c.price_ngn > 0) return go(payEnabled(env) ? (await checkout(request, env, as, c.slug)).headers.get("location") : `/courses/${c.slug}`);
+    if (c) {
+      const first = (await enroll(env, as, c.slug)).headers.get("location");
+      return go(next.startsWith("/learn/") ? next : first || next);
     }
+  } catch (e) {
+    console.error("signup course step failed", next, e && e.message); // the account exists: still sign them in
   }
-  return redirect(next, 303, cookie);
+  return go(next);
 }
 
 export async function setupGet(request, env, ctx, url, reset) {

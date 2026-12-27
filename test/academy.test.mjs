@@ -19,7 +19,7 @@ const PORT = 8790 + Math.floor(Math.random() * 100);
 const B = `http://127.0.0.1:${PORT}`;
 const PAYSTACK = "sk_test_localonly";
 const PW = "Str0ng-pass-123!";
-let dev, mail, mailMode = "fail";
+let dev, mail, pay, payDown = false, mailMode = "fail";
 const sentMail = [];
 
 const wr = (args) => execFileSync(process.execPath, [WRANGLER, ...args], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } });
@@ -53,11 +53,17 @@ before(async () => {
       else { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ id: "msg_" + sentMail.length })); }
     });
   }).listen(0);
+  pay = createServer((req, res) => { // fake Paystack: only the initialise call
+    let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => {
+      const { reference } = JSON.parse(body || "{}");
+      res.writeHead(payDown ? 503 : 200, { "content-type": "application/json" }); res.end(JSON.stringify({ status: !payDown, data: { authorization_url: `https://checkout.paystack.com/${reference}` } }));
+    });
+  }).listen(0);
   const mailPort = mail.address().port;
   wr(["d1", "migrations", "apply", "zionstand-academy", "--local", "--persist-to", STATE]);
   writeFileSync(join(STATE, "seed.sql"), SEED);
   wr(["d1", "execute", "zionstand-academy", "--local", "--persist-to", STATE, "--file", join(STATE, "seed.sql")]);
-  const vars = { RESEND_API_KEY: "re_local", RESEND_API: `http://127.0.0.1:${mailPort}`, WORKSHOP_JOIN_URL: "https://zoom.us/j/WSSECRET", PAYSTACK_SECRET_KEY: PAYSTACK };
+  const vars = { RESEND_API_KEY: "re_local", RESEND_API: `http://127.0.0.1:${mailPort}`, WORKSHOP_JOIN_URL: "https://zoom.us/j/WSSECRET", PAYSTACK_SECRET_KEY: PAYSTACK, PAYSTACK_API: `http://localhost:${pay.address().port}` };
   dev = spawn(process.execPath, [WRANGLER, "dev", "--local", "--persist-to", STATE, "--port", String(PORT), "--ip", "127.0.0.1", ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])], { cwd: ROOT, stdio: "ignore", env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, detached: !WIN });
   await waitReady();
 });
@@ -68,6 +74,7 @@ after(() => {
     else process.kill(-dev.pid);
   } catch {}
   mail?.close();
+  pay?.close();
   try { rmSync(STATE, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
 });
 
@@ -318,6 +325,54 @@ test("9. redesign: assets are versioned and cached, pages keep the strict script
   assert.equal(css.status, 200);
   assert.match(css.headers.get("cache-control") || "", /immutable/);
   assert.ok(!(await (await get("/workshop")).text()).includes("WSSECRET"), "workshop page still never shows the join link");
+});
+
+test("9b. signing up from a course link enrols in a free course and sends paid courses to checkout", async () => {
+  const join = (email, next) => post("/signup", { name: "C", email, password: PW, next, consent: "1" });
+  const enrolledIn = (email) => sql(`SELECT course_id FROM enrollments WHERE user_id = ${id(email)}`).map((x) => x.course_id);
+  const nextOn = async (path, cookie) => ((await (await get(path, cookie)).text()).match(/name="next" value="([^"]*)"/) || [])[1];
+
+  // Course link, with tracking parameters: enrolled, on lesson 1.
+  let r = await join("free1@x.io", "/courses/ai-literacy-in-7-days?utm_source=whatsapp");
+  assert.equal(r.headers.get("location"), "/learn/ai-literacy-in-7-days/1");
+  assert.deepEqual(enrolledIn("free1@x.io"), [1]);
+  // Lesson link: enrolled, and back on the lesson that was shared.
+  r = await join("free2@x.io", "/learn/ai-literacy-in-7-days/3");
+  assert.equal(r.headers.get("location"), "/learn/ai-literacy-in-7-days/3");
+  assert.deepEqual(enrolledIn("free2@x.io"), [1]);
+
+  // Opened the course page, then used a plain sign-up link: the course is remembered.
+  const seen = cookieOf(await get("/courses/ai-literacy-in-7-days"));
+  assert.equal(seen, "__Host-course=ai-literacy-in-7-days");
+  assert.equal(await nextOn("/signup", seen), "/courses/ai-literacy-in-7-days");
+  assert.equal(await nextOn("/signup?next=%2Fdashboard", seen), "/dashboard"); // an explicit destination wins
+  assert.equal(await nextOn("/signup", "__Host-course=draftc"), "");
+  assert.equal((await get("/courses/draftc")).headers.get("set-cookie"), null);
+
+  // Paid course: signed in, sent to Paystack, one pending order, no access yet.
+  const page = await get("/signup?next=%2Fcourses%2Fpaid");
+  assert.match(page.headers.get("content-security-policy"), /form-action 'self' https:\/\/checkout\.paystack\.com/);
+  assert.match(await page.text(), /Create account and pay/);
+  r = await join("payer@x.io", "/courses/paid");
+  assert.match(r.headers.get("location"), /^https:\/\/checkout\.paystack\.com\/zs_/);
+  assert.match(r.headers.get("set-cookie"), /__Host-session=/);
+  assert.deepEqual(enrolledIn("payer@x.io"), []);
+  assert.deepEqual(sql(`SELECT status, amount_kobo FROM orders WHERE user_id = ${id("payer@x.io")}`), [{ status: "pending", amount_kobo: 500000 }]);
+
+  // Paystack is down: the account still exists, signed in, back on the course page with the reason.
+  payDown = true;
+  r = await join("payer2@x.io", "/courses/paid");
+  payDown = false;
+  assert.equal(r.headers.get("location"), "/courses/paid");
+  assert.match(r.headers.get("set-cookie"), /__Host-session=/);
+  assert.match(r.headers.get("set-cookie"), /could%20not%20start%20the%20payment/);
+
+  // No course involved, or a course that is not published: account only.
+  r = await join("plain@x.io", "");
+  assert.equal(r.headers.get("location"), "/dashboard");
+  assert.deepEqual(enrolledIn("plain@x.io"), []);
+  await join("draft@x.io", "/courses/draftc");
+  assert.deepEqual(enrolledIn("draft@x.io"), []);
 });
 
 test("10. dec-16 security audit fixes: RBAC, PDF isolation, flash strip, MD img, body cap, IPv6/honeypot, HSTS, pw rotation, refund webhook", async () => {
