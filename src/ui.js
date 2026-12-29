@@ -63,13 +63,14 @@ const ICON = {
   check: "M4 12l5 5L20 6", cal: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4", mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
   users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 0 0 0-6M22 21c0-3-2-5-4-5.5",
   award: "M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM8.5 14 7 22l5-3 5 3-1.5-8", card: "M3 6h18v12H3zM3 10h18", mail: "M3 6h18v12H3zM3 7l9 6 9-6",
+  star: "M12 3l2.8 5.8 6.2.9-4.5 4.4 1.1 6.2L12 17.4 6.4 20.3l1.1-6.2L3 9.7l6.2-.9z",
   shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", out: "M14 4h6v16h-6M10 16l-4-4 4-4M6 12h10", eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
 };
 const ADMIN_NAV = [
   ["Overview", [["/admin/", "Dashboard", "home"]]],
   ["Learning", [["/admin/courses", "Courses", "book"], ["/admin/progress", "Progress", "chart"], ["/admin/reviews", "Reviews", "check", "reviews"]]],
   ["Live and community", [["/admin/events", "Events", "cal"], ["/admin/workshop", "Workshop", "mic", "", true]]],
-  ["People", [["/admin/students", "Learners", "users", "", true], ["/admin/badges", "Badges", "award"]]],
+  ["People", [["/admin/students", "Learners", "users", "", true], ["/admin/badges", "Badges", "award"], ["/admin/feedback", "Feedback", "star", "feedback", true]]],
   ["Business", [["/admin/orders", "Orders", "card", "", true]]],
   ["Settings", [["/admin/emails", "Emails", "mail", "", true], ["/admin/team", "Team", "shield", "", true]]],
 ];

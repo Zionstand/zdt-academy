@@ -8,6 +8,7 @@ import { sendTemplate, siteUrl } from "./mail.js";
 import { isPlanCourse, sendPlanComplete } from "./nudges.js";
 import { checkBadges, badgeNote } from "./badges.js";
 import { linkedinButtons, certUrl } from "./linkedin.js";
+import { feedbackOf, ratingStep, verifiedOnly, feedbackPanel, feedbackPost } from "./feedback.js";
 
 const int = (v, d = 0) => { const n = parseInt(String(v), 10); return Number.isFinite(n) ? n : d; };
 const back = (path, ok, err) => redirect(`${path}${path.includes("?") ? "&" : "?"}${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
@@ -83,12 +84,12 @@ const newCode = () => { const a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", b = crypto
 
 // Issue a certificate once a learner completes a course. Safe to call repeatedly.
 export async function certificateFor(env, user, course) {
-  const have = await env.DB.prepare("SELECT code, issued_at FROM certificates WHERE user_id = ? AND course_id = ?").bind(user.id, course.id).first();
+  const have = await env.DB.prepare("SELECT code, issued_at, needs_rating FROM certificates WHERE user_id = ? AND course_id = ?").bind(user.id, course.id).first();
   if (have) return have;
   const st = await courseStatus(env, user.id, course.id);
   if (!st.complete) return null;
-  const ins = await env.DB.prepare("INSERT OR IGNORE INTO certificates (code, user_id, course_id, learner_name, course_title) VALUES (?, ?, ?, ?, ?)").bind(newCode(), user.id, course.id, user.name || user.email, course.title).run();
-  const cert = await env.DB.prepare("SELECT code, issued_at FROM certificates WHERE user_id = ? AND course_id = ?").bind(user.id, course.id).first();
+  const ins = await env.DB.prepare("INSERT OR IGNORE INTO certificates (code, user_id, course_id, learner_name, course_title, needs_rating) VALUES (?, ?, ?, ?, ?, 1)").bind(newCode(), user.id, course.id, user.name || user.email, course.title).run();
+  const cert = await env.DB.prepare("SELECT code, issued_at, needs_rating FROM certificates WHERE user_id = ? AND course_id = ?").bind(user.id, course.id).first();
   if (ins.meta?.changes && cert) {
     await audit(env, user.id, "certificate_issued", course.title);
     if (isPlanCourse(env, course.slug)) await sendPlanComplete(env, user, course, cert);
@@ -145,7 +146,7 @@ export async function checkpointPage(env, ctx, slug, moduleId, url) {
   const nextLesson = nextMod ? await env.DB.prepare("SELECT id FROM lessons WHERE module_id = ? ORDER BY position, id LIMIT 1").bind(nextMod.id).first() : null;
   const cert = st.complete ? await certificateFor(env, ctx.session.user, c) : null;
   const done = ms.ok ? `<div class="flash ok" role="status">Module checkpoint complete.</div>` : "";
-  const nav = cert ? `<span class="row" style="gap:8px;flex-wrap:wrap"><a class="btn" href="/certificates/${esc(cert.code)}">View your certificate</a> ${linkedinButtons(env, { ...cert, course_title: c.title }, { compact: true })}</span>` : nextLesson ? `<a class="btn ${ms.ok ? "" : "sec"}" href="/learn/${esc(slug)}/${nextLesson.id}">Next module &rarr;</a>` : `<a class="btn sec" href="/courses/${esc(slug)}">Back to course</a>`;
+  const nav = cert ? `<span class="row" style="gap:8px;flex-wrap:wrap"><a class="btn" href="/certificates/${esc(cert.code)}">${cert.needs_rating ? "Get" : "View"} your certificate</a>${cert.needs_rating ? "" : ` ${linkedinButtons(env, { ...cert, course_title: c.title }, { compact: true })}`}</span>` : nextLesson ? `<a class="btn ${ms.ok ? "" : "sec"}" href="/learn/${esc(slug)}/${nextLesson.id}">Next module &rarr;</a>` : `<a class="btn sec" href="/courses/${esc(slug)}">Back to course</a>`;
   const body = wrap(`<div style="max-width:780px"><p class="small"><a href="/courses/${esc(slug)}">&larr; ${esc(c.title)}</a></p><span class="eyebrow" style="display:block;margin-top:14px">Module checkpoint</span><h1 style="font-size:clamp(1.6rem,3.4vw,2.3rem);margin:6px 0 20px">${esc(m.title)}</h1>${done}${quiz}${assign}<div class="row sb" style="margin-top:32px;padding-top:18px;border-top:1px solid #d8d3c8"><span class="small muted">Course progress: ${st.lessonsDone}/${st.lessonsTotal} lessons, ${st.quizzesPassed}/${st.quizzes} quizzes, ${st.assignsIn}/${st.assigns} assignments</span>${nav}</div></div>`);
   return render({ ...ctx, title: `Checkpoint: ${m.title} | ${c.title}`, robots: "noindex", body });
 }
@@ -178,13 +179,21 @@ export async function assignmentPost(env, ctx, slug, moduleId, f) {
 }
 
 // ---------- certificates (public, so employers can verify) ----------
-export async function certificatePage(env, ctx, code, url) {
+// needs_rating = 1: the owner rates the course first (src/feedback.js); anyone else still gets a plain "genuine" check.
+export async function certificateFeedbackPost(env, ctx, code, f, url) {
+  return feedbackPost(env, ctx, code, f, (draft) => certificatePage(env, ctx, code, url, draft));
+}
+
+export async function certificatePage(env, ctx, code, url, draft = null) {
   const cert = await env.DB.prepare("SELECT ce.*, c.slug FROM certificates ce JOIN courses c ON c.id = ce.course_id WHERE ce.code = ?").bind(code).first();
   if (!cert) return notFound(ctx);
   const date = new Date(cert.issued_at.replace(" ", "T") + "Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
   const mine = !!(ctx.session && ctx.session.user.id === cert.user_id), link = certUrl(env, cert.code);
-  const body = `<section class="section certpage"><div class="wrap certwrap"><article class="certx" data-tilt aria-label="Certificate ${esc(cert.code)}">${guillocheFrame()}<div class="certx-top"><span class="certx-brand">${MARK(18)}<b>Zionstand</b><span>Academy</span></span><span class="certx-k">Certificate of completion</span></div><div class="certx-body"><p class="certx-s">This certifies that</p><h1 class="certx-name">${esc(cert.learner_name)}</h1><p class="certx-s">has successfully completed</p><h2 class="certx-course">${esc(cert.course_title)}</h2></div><dl class="certx-foot"><div><dt>Issued</dt><dd>${esc(date)}</dd></div><div><dt>Certificate</dt><dd>${esc(cert.code)}</dd></div><div><dt>Verify at</dt><dd>${esc(url.origin.replace(/^https?:\/\//, ""))}/certificates/${esc(cert.code)}</dd></div><div class="certx-seal">${seal(104)}</div></dl></article>${mine ? `<div class="card noprint certx-share"><h2>Show it on LinkedIn</h2><p class="muted">Add this certificate to the Licenses and certifications part of your LinkedIn profile in one click. The course, issuer, date, number and check link are filled in for you.</p><p class="row certx-btns">${linkedinButtons(env, cert)} <button class="btn sec" type="button" id="cp" data-u="${esc(link)}">Copy link</button></p></div>` : ""}<p class="noprint certx-btns certx-actions"><button class="btn sec" type="button" id="pr">Print or save as PDF</button> <a class="btn sec" href="/courses/${esc(cert.slug)}">About this course</a></p></div></section>`;
-  return render({ ...ctx, title: `Certificate: ${cert.course_title} | Zionstand Academy`, robots: "noindex", body, og: { title: `${cert.learner_name} completed ${cert.course_title}`, desc: `Certificate ${cert.code}, issued by Zionstand Academy on ${date}. Check it is genuine at this link.`, url: link }, script: "var b=document.getElementById('pr');if(b)b.addEventListener('click',function(){window.print()});var c=document.getElementById('cp');if(c)c.addEventListener('click',function(){navigator.clipboard.writeText(c.dataset.u).then(function(){c.textContent='Link copied'})});" });
+  const staff = !!ctx.session && ctx.session.user.role !== "student";
+  if (cert.needs_rating && (mine || !staff)) return render({ ...ctx, status: draft ? 400 : 200, title: `Certificate: ${cert.course_title} | Zionstand Academy`, robots: "noindex", body: mine ? ratingStep(ctx, cert, draft) : verifiedOnly(ctx, cert, date) });
+  const feedback = mine ? feedbackPanel(ctx, cert, await feedbackOf(env, cert.user_id, cert.course_id), draft) : "";
+  const body = `<section class="section certpage"><div class="wrap certwrap"><article class="certx" data-tilt aria-label="Certificate ${esc(cert.code)}">${guillocheFrame()}<div class="certx-top"><span class="certx-brand">${MARK(18)}<b>Zionstand</b><span>Academy</span></span><span class="certx-k">Certificate of completion</span></div><div class="certx-body"><p class="certx-s">This certifies that</p><h1 class="certx-name">${esc(cert.learner_name)}</h1><p class="certx-s">has successfully completed</p><h2 class="certx-course">${esc(cert.course_title)}</h2></div><dl class="certx-foot"><div><dt>Issued</dt><dd>${esc(date)}</dd></div><div><dt>Certificate</dt><dd>${esc(cert.code)}</dd></div><div><dt>Verify at</dt><dd>${esc(url.origin.replace(/^https?:\/\//, ""))}/certificates/${esc(cert.code)}</dd></div><div class="certx-seal">${seal(104)}</div></dl></article>${mine ? `<div class="card noprint certx-share"><h2>Show it on LinkedIn</h2><p class="muted">Add this certificate to the Licenses and certifications part of your LinkedIn profile in one click. The course, issuer, date, number and check link are filled in for you.</p><p class="row certx-btns">${linkedinButtons(env, cert)} <button class="btn sec" type="button" id="cp" data-u="${esc(link)}">Copy link</button></p></div>` : ""}<p class="noprint certx-btns certx-actions"><button class="btn sec" type="button" id="pr">Print or save as PDF</button> <a class="btn sec" href="/courses/${esc(cert.slug)}">About this course</a></p>${feedback}</div></section>`;
+  return render({ ...ctx, status: draft ? 400 : 200, title: `Certificate: ${cert.course_title} | Zionstand Academy`, robots: "noindex", body, og: { title: `${cert.learner_name} completed ${cert.course_title}`, desc: `Certificate ${cert.code}, issued by Zionstand Academy on ${date}. Check it is genuine at this link.`, url: link }, script: "var b=document.getElementById('pr');if(b)b.addEventListener('click',function(){window.print()});var c=document.getElementById('cp');if(c)c.addEventListener('click',function(){navigator.clipboard.writeText(c.dataset.u).then(function(){c.textContent='Link copied'})});" });
 }
 
 // ---------- admin ----------

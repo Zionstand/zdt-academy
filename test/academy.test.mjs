@@ -407,3 +407,68 @@ test("11. one press enrols everyone with no course; welcomes go out 20 a day, be
   assert.equal(count("email_log WHERE to_email = 'nc23@x.io' AND template = 'ai7_reminder'"), 0);
   assert.equal(count("email_log WHERE to_email = 'nc1@x.io'"), 0);
 });
+
+test("12. a new certificate asks for a quick rating first; older ones and public checks do not", async () => {
+  const slug = "ai-literacy-in-7-days", uid = id("ada@x.io");
+  const { code, needs_rating } = sql(`SELECT code, needs_rating FROM certificates WHERE user_id = ${uid} AND course_id = 1`)[0];
+  assert.equal(needs_rating, 1);
+  const url = `/certificates/${code}`, fb = () => sql(`SELECT * FROM course_feedback WHERE user_id = ${uid} AND course_id = 1`)[0];
+  // before rating: the owner gets the questions, the public gets a genuine check, staff see the certificate
+  let h = await (await get(url, ada)).text();
+  assert.match(h, /Your certificate is ready/); assert.doesNotMatch(h, /class="certx"|linkedin\.com\/profile\/add/);
+  h = await (await get(url)).text();
+  assert.match(h, /This certificate is genuine/); assert.ok(h.includes(code)); assert.doesNotMatch(h, /class="certx"/);
+  assert.match(await (await get(url, admin)).text(), /class="certx"/);
+  assert.doesNotMatch(await (await get(`/courses/${slug}`, ada)).text(), /linkedin\.com\/profile\/add/);
+  // stars and one tap are required, and typed text survives a mistake
+  t = await csrfFor(url, ada);
+  let r = await post(`${url}/feedback`, { _csrf: t, helped: "tasks", comment: "Keep me <b>" }, { cookie: ada });
+  assert.equal(r.status, 400); h = await r.text(); assert.match(h, /Choose a star rating first/); assert.match(h, /Keep me &lt;b&gt;/);
+  assert.equal((await post(`${url}/feedback`, { _csrf: t, rating: "5", helped: "toString" }, { cookie: ada })).status, 400);
+  assert.equal(fb(), undefined);
+  // only the owner can post
+  const tb = await csrfFor("/account", bob);
+  assert.equal((await post(`${url}/feedback`, { _csrf: tb, rating: "1", helped: "tasks" }, { cookie: bob })).status, 404);
+  // a low rating with no comment opens it all the same
+  assert.equal((await post(`${url}/feedback`, { _csrf: t, rating: "1", helped: "nothing" }, { cookie: ada })).status, 303);
+  assert.equal(fb().status, "private");
+  h = await (await get(url, ada)).text();
+  assert.match(h, /class="certx"/); assert.match(h, /linkedin\.com\/profile\/add/);
+  assert.match(await (await get(url)).text(), /class="certx"/);
+  // a certificate from before the migration (needs_rating 0) opens with no questions
+  const old = sql(`SELECT code FROM certificates WHERE user_id = ${id("bob@x.io")} AND course_id = 4`)[0].code;
+  sql(`UPDATE certificates SET needs_rating = 0 WHERE code = '${old}'`);
+  h = await (await get(`/certificates/${old}`, bob)).text();
+  assert.match(h, /class="certx"/); assert.match(h, /Rate this course/);
+});
+
+test("13. a comment is public only with the learner's consent and an admin's approval", async () => {
+  const uid = id("ada@x.io"), page = async () => (await get("/courses/ai-literacy-in-7-days")).text();
+  const url = `/certificates/${sql(`SELECT code FROM certificates WHERE user_id = ${uid} AND course_id = 1`)[0].code}/feedback`;
+  const row = () => sql(`SELECT id, status, updated_at FROM course_feedback WHERE user_id = ${uid}`)[0];
+  const send = (comment, show) => post(url, { _csrf: t, rating: "5", helped: "tasks", comment, ...(show ? { show_name: "1" } : {}) }, { cookie: ada });
+  t = await csrfFor("/account", ada);
+  const ta = await csrfFor("/admin/courses", admin);
+  const decide = (to, v = row().updated_at) => post("/admin/feedback/save", { _csrf: ta, id: String(row().id), v, to }, { cookie: admin });
+  // no consent: cannot be approved
+  await send("Private words", false); await decide("approved");
+  assert.equal(row().status, "private");
+  // consent: waits, and is not public until approved
+  await send("Useful <script>x</script> course", true);
+  assert.equal(row().status, "pending"); assert.doesNotMatch(await page(), /Useful/);
+  assert.match(await (await get("/admin/feedback", admin)).text(), /Useful &lt;script&gt;/);
+  assert.equal((await get("/admin/feedback", inst)).status, 404);
+  const ti = await csrfFor("/admin/courses", inst);
+  assert.equal((await post("/admin/feedback/save", { _csrf: ti, id: String(row().id), v: row().updated_at, to: "approved" }, { cookie: inst })).status, 404);
+  await decide("approved");
+  let h = await page(); assert.match(h, /Useful &lt;script&gt;/); assert.match(h, /<b>Ada<\/b>/);
+  // same text keeps the approval; new text waits again; a stale approval is refused
+  await send("Useful <script>x</script> course", true); assert.equal(row().status, "approved");
+  const stale = row().updated_at;
+  await send("Changed text", true); assert.equal(row().status, "pending"); assert.doesNotMatch(await page(), /Changed text|Useful/);
+  await decide("approved", stale); assert.equal(row().status, "pending");
+  // withdrawing consent takes it down at once
+  await decide("approved"); assert.match(await page(), /Changed text/);
+  await send("Changed text", false); assert.doesNotMatch(await page(), /Changed text/);
+  for (const s of ["pending", "approved", "low", "all"]) assert.equal((await get(`/admin/feedback?show=${s}`, admin)).status, 200);
+});
