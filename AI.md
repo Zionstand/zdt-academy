@@ -19,4 +19,4 @@ Feedback is advisory: it never changes `submissions.status`. Instructors see the
 - Learner text is fenced in tags and the prompts tell the model to treat it as data.
 
 ## Before deploy
-Apply migration `0011_ai.sql` (additive: `modules.rubric_md`, `users.ai_consent_at`, tables `ai_usage`, `ai_feedback`, `ai_practice`, `app_settings`) to the live D1 before the merge, as with earlier migrations.
+Apply migration `0014_ai.sql` (additive: `modules.rubric_md`, `users.ai_consent_at`, tables `ai_usage`, `ai_feedback`, `ai_practice`, `app_settings`) to the live D1 before the merge, as with earlier migrations.
