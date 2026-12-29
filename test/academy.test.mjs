@@ -457,9 +457,9 @@ test("10. dec-16 security audit fixes: RBAC, PDF isolation, flash strip, MD img,
   assert.equal(pwRes.status, 303);
   const newBob = (pwRes.headers.get("set-cookie") || "").match(/__Host-session=[^;]+/)?.[0];
   assert.ok(newBob && newBob !== bob, "password change issues fresh rotated session cookie");
-  bob = newBob; // later tests keep using the live session
   assert.equal((await get("/dashboard", bob)).status, 303, "old session invalidated after password change");
   assert.equal((await get("/dashboard", newBob)).status, 200, "rotated session stays valid");
+  bob = newBob; // later tests keep using the live session
   assert.ok(sql(`SELECT COUNT(*) AS n FROM audit WHERE user_id = ${id("bob@x.io")} AND action = 'password_changed'`)[0].n >= 1);
 
   const paidRef = sql("SELECT reference, user_id, course_id, amount_kobo FROM orders WHERE status = 'paid' LIMIT 1")[0];
