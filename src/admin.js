@@ -13,6 +13,7 @@ import { workshopAdmin, workshopCsv } from "./workshop.js";
 import * as EV from "./events.js";
 import * as F from "./files.js";
 import * as N from "./nudges.js";
+import * as FB from "./feedback.js";
 
 const back = (path, ok, err) => redirect(`${path}?${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
 const int = (v, d = 0) => { const n = parseInt(String(v), 10); return Number.isFinite(n) ? n : d; };
@@ -33,6 +34,7 @@ async function overview(env, ctx) {
     (SELECT COUNT(*) FROM certificates) AS certs,
     (SELECT COUNT(*) FROM certificates WHERE issued_at >= datetime('now','-7 days')) AS certs7,
     (SELECT COUNT(*) FROM submissions WHERE status='submitted') AS waiting,
+    (SELECT COUNT(*) FROM course_feedback WHERE status='pending') AS comments,
     (SELECT COUNT(*) FROM courses WHERE status='draft') AS drafts,
     (SELECT COUNT(*) FROM email_log WHERE status='failed' AND created_at >= datetime('now','-7 days')) AS mailfail`).first();
   const weeks = (await DB.prepare("SELECT CAST((julianday('now') - julianday(created_at)) / 7 AS INTEGER) AS w, COUNT(*) AS n FROM enrollments WHERE created_at >= datetime('now','-56 days') GROUP BY w").all()).results;
@@ -55,6 +57,7 @@ async function overview(env, ctx) {
   const todo = (href, text, n, doneText) => n ? `<a class="todo" href="${href}"><span>${text}</span><b>${num(n)}</b></a>` : doneText ? `<div class="todo done"><span>${doneText}</span><b>0</b></div>` : "";
   const todos = [
     todo("/admin/reviews", "Assignments waiting for review", k.waiting, "No assignments waiting"),
+    ctx.session.user.role === "admin" ? todo("/admin/feedback", "Learner comments waiting for approval", k.comments, "") : "",
     todo("/admin/courses", "Draft courses not yet published", k.drafts, ""),
     ctx.session.user.role === "admin" && ws && ws.n ? `<a class="todo" href="/admin/workshop"><span>Workshop registrations${ws.n7 ? `, ${num(ws.n7)} this week` : ""}</span><b>${num(ws.n)}</b></a>` : "",
     ctx.session.user.role === "admin" ? todo("/admin/emails", "Emails that failed in the last 7 days", k.mailfail, "") : "",
@@ -184,7 +187,7 @@ const ADMIN_ONLY_GET = [/^\/admin\/students$/, /^\/admin\/orders$/, /^\/admin\/w
 export async function handleAdmin(request, env, ctx, url, path, f) {
   const role = ctx.session.user.role;
   if (role !== "admin" && role !== "instructor") return notFound(ctx);
-  try { ctx.adminInfo = { reviews: (await env.DB.prepare("SELECT COUNT(*) AS n FROM submissions WHERE status = 'submitted'").first())?.n || 0 }; } catch { ctx.adminInfo = {}; }
+  try { ctx.adminInfo = { reviews: (await env.DB.prepare("SELECT COUNT(*) AS n FROM submissions WHERE status = 'submitted'").first())?.n || 0, feedback: await FB.waitingCount(env) }; } catch { ctx.adminInfo = {}; }
   const m = request.method;
   const nav = (p) => subnav(p, role);
   if (role !== "admin" && (m === "POST" ? ADMIN_ONLY_POST.has(path) : ADMIN_ONLY_GET.some((re) => re.test(path)))) return notFound(ctx);
@@ -251,6 +254,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
     if (path === "/admin/reviews/save") return L.reviewSave(env, ctx, f);
     if (path === "/admin/badges/award") return BG.adminBadgeAward(env, ctx, f);
     if (role !== "admin") return notFound(ctx);
+    if (path === "/admin/feedback/save") return FB.adminFeedbackSave(env, ctx, f);
     if (path === "/admin/emails/save") return E.emailSave(env, ctx, f);
     if (path === "/admin/badges/save") return BG.adminBadgeSave(env, ctx, f);
     if (path === "/admin/emails/announce") return E.announce(env, ctx, f);
@@ -290,6 +294,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
   if (path === "/admin/workshop.csv") return workshopCsv(env);
   if (path === "/admin/orders") return adminOrders(env, ctx, subnav(ctx.path, ctx.session.user.role), url);
   if (path === "/admin/team") return role === "admin" ? teamPage(env, ctx, url) : notFound(ctx);
+  if (path === "/admin/feedback") return role === "admin" ? FB.adminFeedback(env, ctx, url) : notFound(ctx);
   if (path === "/admin/badges") return BG.adminBadges(env, ctx, nav, url);
   if (path === "/admin/emails") return role === "admin" ? E.emailsPage(env, ctx, nav) : notFound(ctx);
   if ((mm = path.match(/^\/admin\/emails\/([a-z0-9_]+)$/))) return role === "admin" ? (await E.emailEditor(env, ctx, nav, mm[1])) || notFound(ctx) : notFound(ctx);
