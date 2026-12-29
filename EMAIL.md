@@ -48,6 +48,16 @@ Free plan: 3,000 a month but only 100 a day, which is too low once reminders run
 
 If both are set, Cloudflare Email Service is used.
 
+## If emails land in spam
+
+1. Open one of the emails in Gmail > three dots > **Show original**. SPF, DKIM and DMARC should all say PASS. If one does not, fix that first.
+2. With Resend: resend.com > Domains > zionstand.com must show every record as verified. By default these are MX and TXT on `send`, and TXT on `resend._domainkey` (copy the values Resend shows).
+3. There must be exactly one TXT record on `_dmarc`. Resend does not add it. Cloudflare Email Service adds `v=DMARC1; p=reject;` when there is none, which tells mail providers to refuse any zionstand.com email that is not correctly signed, including Zoho mail. While fixing records use `v=DMARC1; p=none; rua=mailto:<an inbox you read>`, and tighten it once everything passes.
+4. Leave open and click tracking off in Resend for this domain.
+5. Keep links in templates on zionstand.com, and avoid link shorteners.
+
+Records in order do not guarantee the inbox: a new sender also needs steady volume and few spam reports. Google Postmaster Tools shows the domain's standing with Gmail.
+
 ## AI Literacy in 7 Days nudges (src/nudges.js)
 
 The five "AI Literacy" emails above. Dates and the course live in `plan()` in `src/nudges.js` and can be changed from `wrangler.jsonc` vars without code: `NUDGE_COURSE_SLUG`, `NUDGE_FINISH_BY` (Lagos date, default 2027-01-24), `NUDGE_REMIND_FROM` (default 2027-01-20), `NUDGE_FREE_UNTIL` (copy only), `NUDGE_NEXT_SLUG` (default ai-for-everyday-work; until it is published the completion email links to /courses).

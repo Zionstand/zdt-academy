@@ -5,7 +5,7 @@ import { renderMarkdown } from "../shared/markdown.js";
 import { nonce } from "./ui.js";
 import * as S from "./student.js";
 import * as P from "./pay.js";
-import { handleAdmin } from "./admin.js";
+import { handleAdmin, cfAccessOk, accessDenied } from "./admin.js";
 import * as L from "./learning.js";
 import * as M from "./mail.js";
 import * as B from "./badges.js";
@@ -58,6 +58,44 @@ function withFlash(request, res) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
 }
 
+// Cap POST body sizes before parsing formData/json/text so oversized bodies cannot exhaust the 128 MB isolate.
+function maxBodyBytes(path) {
+  if (path === "/admin/files/upload" || path === "/admin/funnel/guide") return 55 * 1024 * 1024;
+  if (path === "/webhooks/paystack") return 100 * 1024;
+  // Long-text forms: one character can take 9 bytes once URL-encoded, so these fit the handlers' own character limits
+  // (lesson and course text 100,000; a checkpoint's 50 quiz questions plus assignment; a learner's assignment 20,000).
+  if (path === "/admin/lessons/save" || path === "/admin/courses/save") return 1024 * 1024;
+  if (path === "/admin/modules/checkpoint") return 3 * 1024 * 1024;
+  if (/^\/learn\/[a-z0-9-]+\/m\/\d+\/assignment$/.test(path)) return 192 * 1024;
+  if (path.startsWith("/admin/")) return 512 * 1024;
+  return 64 * 1024;
+}
+
+// Enforce maxBodyBytes on both declared Content-Length (fast path) and actual streamed bytes (chunked/HTTP2 without Content-Length).
+async function capRequestBody(request, limit) {
+  const rawCl = request.headers.get("content-length");
+  if (rawCl !== null) {
+    const cl = Number(rawCl);
+    if (Number.isFinite(cl) && cl > limit) return null;
+    if (limit > 3 * 1024 * 1024 && Number.isFinite(cl) && cl >= 0) return request;
+  }
+  if (!request.body) return request;
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) { await reader.cancel().catch(() => {}); return null; }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+  return new Request(request.url, { method: request.method, headers: request.headers, body: out });
+}
+
 const app = {
   async fetch(request, env, exec) {
     return withFlash(request, await app.handle(request, env, exec));
@@ -87,22 +125,22 @@ const app = {
         if (fm) return F.serveFile(env, ctx, Number(fm[1]), request);
         if (path.startsWith("/activities/")) return activityPage(path.slice(12)) || S.notFound(ctx);
         let m;
-        if ((m = path.match(/^\/courses\/([a-z0-9-]+)$/))) return S.coursePage(env, ctx, m[1]);
+        if ((m = path.match(/^\/courses\/([a-z0-9-]+)$/))) return S.rememberCourse(ctx, await S.coursePage(env, ctx, m[1]), m[1]);
         if ((m = path.match(/^\/events\/([a-z0-9-]+)\.ics$/))) return EV.eventIcs(env, m[1]);
         if ((m = path.match(/^\/events\/([a-z0-9-]+)$/))) return EV.eventPage(env, ctx, m[1], url);
-        if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)$/))) return S.lessonPage(env, ctx, m[1], Number(m[2]));
+        if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)$/))) return S.rememberCourse(ctx, await S.lessonPage(env, ctx, m[1], Number(m[2])), m[1]);
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/m\/(\d+)$/))) return L.checkpointPage(env, ctx, m[1], Number(m[2]), url);
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)\/practice$/))) return T.practicePage(env, ctx, m[1], Number(m[2]), url);
         if ((m = path.match(/^\/certificates\/(ZA-[A-Z0-9]{10})$/))) return L.certificatePage(env, ctx, m[1], url);
         if ((m = path.match(/^\/learners\/([a-z0-9]{6,12})$/))) return B.publicProfile(env, ctx, m[1]);
         if (path === "/login") return session ? redirect("/dashboard") : S.loginPage(ctx, { next: url.searchParams.get("next") || "" });
-        if (path === "/signup") return session ? redirect("/dashboard") : S.signupPage(ctx, { next: url.searchParams.get("next") || "" });
-        if (path === "/setup") return S.setupGet(env, ctx, url, false);
-        if (path === "/reset") return S.setupGet(env, ctx, url, true);
+        if (path === "/signup") return session ? redirect("/dashboard") : S.signupGet(request, env, ctx, url.searchParams.get("next") || "");
+        if (path === "/setup") return S.setupGet(request, env, ctx, url, false);
+        if (path === "/reset") return S.setupGet(request, env, ctx, url, true);
         if (path === "/forgot") return session ? redirect("/account") : S.forgotPage(env, ctx);
         if (path === "/email/off") return emailOff(env, ctx, url, false);
         if (path === "/rewards/starter-guide") return N.guideDownload(env, ctx);
-        if (path === "/payment/callback") return P.callback(env, ctx, url);
+        if (path === "/payment/callback") return P.callback(env, ctx, url, request);
         if (path === "/orders" && session) return P.myOrders(env, ctx);
         if (!session) return path === "/badges" || path === "/dashboard" || path === "/orders" || path === "/account" || path.startsWith("/admin") ? needLogin() : S.notFound(ctx);
         if (path === "/dashboard") return S.dashboard(env, ctx);
@@ -113,6 +151,11 @@ const app = {
       }
 
       if (method === "POST") {
+        // Reject unauthenticated/cross-origin/student POSTs to /admin/* before reading or buffering any upload body.
+        if (path.startsWith("/admin/") && (!session || !A.originOk(request) || session.user.role === "student")) return forbidden();
+        const capped = await capRequestBody(request, maxBodyBytes(path));
+        if (!capped) return text("Request too large", 413);
+        request = capped;
         if (path === "/login") return S.loginPost(request, env, ctx);
         if (path === "/signup") return S.signupPost(request, env, ctx);
         if (path === "/setup") return S.setupPost(request, env, ctx, false);
@@ -133,6 +176,7 @@ const app = {
         if (path === "/admin/preview") {
           if (!A.csrfOk(session, request.headers.get("x-csrf") || "")) return forbidden();
           if (session.user.role === "student") return forbidden();
+          if (!(await cfAccessOk(request, env))) return accessDenied(); // answered here, so handleAdmin never checks it
           const { md } = await request.json().catch(() => ({}));
           return jsonResponse({ html: renderMarkdown(String(md || "").slice(0, 100000)) });
         }
@@ -152,6 +196,7 @@ const app = {
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/m\/(\d+)\/ai-feedback$/))) return T.feedbackPost(env, ctx, m[1], Number(m[2]), f);
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)\/practice\/new$/))) return T.practiceNew(env, ctx, m[1], Number(m[2]));
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)\/practice\/(\d+)$/))) return T.practiceAnswer(env, ctx, m[1], Number(m[2]), Number(m[3]), f);
+        if ((m = path.match(/^\/certificates\/(ZA-[A-Z0-9]{10})\/feedback$/))) return L.certificateFeedbackPost(env, ctx, m[1], f, url);
         if (path.startsWith("/admin/")) return handleAdmin(request, env, ctx, url, path, f);
         return S.notFound(ctx);
       }
@@ -167,6 +212,7 @@ const app = {
     if (!env.DB) return;
     // The finish-by email runs first so a learner who gets it is not also sent a lesson reminder the same morning.
     exec.waitUntil(N.finishByPass(env).then((r) => console.log("finish-by", JSON.stringify(r))).catch((e) => console.error("finish-by failed", e?.stack || e?.message))
+      .then(() => N.welcomePass(env)).then((r) => console.log("welcomes", JSON.stringify(r))).catch((e) => console.error("welcomes failed", e?.stack || e?.message))
       .then(() => M.dailyReminders(env)).then((r) => console.log("daily reminders", JSON.stringify(r))).catch((e) => console.error("daily reminders failed", e?.stack || e?.message)));
   },
 };
@@ -183,7 +229,8 @@ function errorPage() {
 
 async function emailOff(env, ctx, url, post) {
   const id = url.searchParams.get("u") || "", t = url.searchParams.get("t") || "";
-  const box = (h) => render({ ...ctx, title: "Email settings | Zionstand Academy", robots: "noindex", body: `<div class="authbox"><div class="card">${h}</div></div>` });
+  // no-referrer makes browsers post "Origin: null"; that is fine here because the token is the proof, not the origin.
+  const box = (h) => render({ ...ctx, title: "Email settings | Zionstand Academy", robots: "noindex", headers: { "referrer-policy": "no-referrer" }, body: `<div class="authbox"><div class="card">${h}</div></div>` });
   if (post) {
     const u = await M.optOutUser(env, id, t);
     if (!u) return text("This link is not valid.", 400);

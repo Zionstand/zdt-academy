@@ -65,7 +65,7 @@ export const TEMPLATES = {
     label: "Course completed", when: "When a learner completes a course and their certificate is issued.", kind: "account",
     subject: "Congratulations, you completed {{course}}",
     cta: "View your certificate",
-    body: "Hi {{first_name}},\n\nYou have completed **{{course}}**. Well done.\n\nYour certificate number is **{{code}}**. Anyone can check it at the link below. On that page, press **Add to LinkedIn profile** to put it on your LinkedIn in one click, or print it for your CV.",
+    body: "Hi {{first_name}},\n\nYou have completed **{{course}}**. Well done.\n\nYour certificate number is **{{code}}**. Anyone can check it at the link below. Log in and answer two quick questions about the course to open it, then press **Add to LinkedIn profile** to put it on your LinkedIn in one click, or print it for your CV.",
     vars: ["first_name", "name", "course", "code", "link"],
   },
   password_reset: {
@@ -137,7 +137,7 @@ export const TEMPLATES = {
     label: "AI Literacy: completed", when: "When an AI Literacy learner earns the certificate. Sent instead of the generic course completed email.", kind: "account",
     subject: "You did it: {{course}} complete",
     cta: "View your certificate",
-    body: "Hi {{first_name}},\n\nYou have completed **{{course}}**. Well done.\n\nYour certificate number is **{{code}}**. Open it with the button below and press **Add to LinkedIn profile** to show it on your LinkedIn in one click. A short post about what you learned, tagging Zionstand Academy, helps others find the course too.\n\n{{guide}}\n\n**What next?** You now know what AI is good at and how to ask it well. **{{next_course}}** is the next step: short lessons on using AI for your real work, from emails and reports to spreadsheets and research. [See {{next_course}}]({{next_link}})",
+    body: "Hi {{first_name}},\n\nYou have completed **{{course}}**. Well done.\n\nYour certificate number is **{{code}}**. Open it with the button below, answer two quick questions about the course, then press **Add to LinkedIn profile** to show it on your LinkedIn in one click. A short post about what you learned, tagging Zionstand Academy, helps others find the course too.\n\n{{guide}}\n\n**What next?** You now know what AI is good at and how to ask it well. **{{next_course}}** is the next step: short lessons on using AI for your real work, from emails and reports to spreadsheets and research. [See {{next_course}}]({{next_link}})",
     vars: ["first_name", "name", "course", "code", "guide", "next_course", "next_link", "link"],
   },
   announcement: {
@@ -159,12 +159,13 @@ export async function loadTemplate(env, key) {
 }
 
 // Email shell in the academy brand: warm paper, ink header with the red edge, square red button.
-// Web fonts load where the mail app allows them (Apple Mail, iOS); everyone else gets Helvetica/Arial.
+// No remote fonts, images or tracking: every URL in our own markup stays on zionstand.com, which spam filters check.
+// Devices with the brand fonts installed use them; everyone else gets Helvetica/Arial.
 const EF = { head: "Manrope,'Helvetica Neue',Helvetica,Arial,sans-serif", body: "'DM Sans','Helvetica Neue',Helvetica,Arial,sans-serif" };
 function layout({ html, cta, link, footer }) {
   const btn = cta && link ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:26px 0 6px"><tr><td style="background:#cf2634"><a href="${esc(link)}" style="display:inline-block;padding:14px 24px;color:#ffffff;font:700 15px/1 ${EF.body};text-decoration:none">${esc(cta)} &rarr;</a></td></tr></table><p style="font:12px/1.5 ${EF.body};color:#65635c;margin:10px 0 0">Or open this link: <a href="${esc(link)}" style="color:#cf2634;word-break:break-all">${esc(link)}</a></p>` : "";
   const body = html.replace(/<p>/g, '<p style="margin:0 0 14px">').replace(/<a /g, '<a style="color:#cf2634" ').replace(/<h([1-3])>/g, `<h$1 style="font:800 22px/1.15 ${EF.head};letter-spacing:-.02em;color:#151512;margin:0 0 12px">`);
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>Zionstand Academy</title><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Manrope:wght@800&display=swap" rel="stylesheet"></head><body style="margin:0;padding:0;background:#f4f1ea"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f1ea"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px"><tr><td style="background:#151512;border-left:6px solid #cf2634;padding:18px 26px;font:800 17px/1 ${EF.head};letter-spacing:-.04em;color:#ffffff">Zionstand <span style="font:700 10px/1 ${EF.body};letter-spacing:.2em;text-transform:uppercase;color:#f18b8e;padding-left:6px">ACADEMY</span></td></tr><tr><td style="background:#fffdf8;border:1px solid #d8d3c8;border-top:0;padding:30px 26px;font:16px/1.6 ${EF.body};color:#151512">${body}${btn}</td></tr><tr><td style="padding:16px 8px;font:12px/1.6 ${EF.body};color:#65635c;text-align:center">${footer}</td></tr></table></td></tr></table></body></html>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>Zionstand Academy</title></head><body style="margin:0;padding:0;background:#f4f1ea"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f1ea"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px"><tr><td style="background:#151512;border-left:6px solid #cf2634;padding:18px 26px;font:800 17px/1 ${EF.head};letter-spacing:-.04em;color:#ffffff">Zionstand <span style="font:700 10px/1 ${EF.body};letter-spacing:.2em;text-transform:uppercase;color:#f18b8e;padding-left:6px">ACADEMY</span></td></tr><tr><td style="background:#fffdf8;border:1px solid #d8d3c8;border-top:0;padding:30px 26px;font:16px/1.6 ${EF.body};color:#151512">${body}${btn}</td></tr><tr><td style="padding:16px 8px;font:12px/1.6 ${EF.body};color:#65635c;text-align:center">${footer}</td></tr></table></td></tr></table></body></html>`;
 }
 
 const toText = (md) => String(md || "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)");
@@ -192,9 +193,11 @@ export async function compose(env, key, user, vars = {}, tpl = null) {
   const body = !v.personal || /\{\{\s*personal\s*\}\}/.test(tb) ? tb : tb.includes("\n\n") ? tb.replace(/^(.*?\n\n)/s, "$1{{personal}}\n\n") : `${tb}\n\n{{personal}}`;
   const md = fill(body, v, raw);
   const off = t.kind === "reminder" ? await unsubLink(env, user) : "";
-  const footer = `Zionstand Academy &middot; <a href="${esc(siteUrl(env))}" style="color:#65635c">${esc(siteUrl(env).replace(/^https:\/\//, ""))}</a>${off ? `<br>You get these because you are learning with us. <a href="${esc(off)}" style="color:#65635c">Stop reminders</a> or change it on your <a href="${esc(siteUrl(env))}/account" style="color:#65635c">account page</a>.` : ""}`;
+  // Say who we are and why this arrived: people who recognise a sender are less likely to report it as spam.
+  const why = off ? "You get these because you are learning with us." : "You are receiving this because this address was used on Zionstand Academy.";
+  const footer = `Zionstand Academy, Lagos, Nigeria &middot; <a href="${esc(siteUrl(env))}" style="color:#65635c">${esc(siteUrl(env).replace(/^https:\/\//, ""))}</a><br>${why}${off ? ` <a href="${esc(off)}" style="color:#65635c">Stop reminders</a> or change it on your <a href="${esc(siteUrl(env))}/account" style="color:#65635c">account page</a>.` : ""}`;
   const html = layout({ html: renderMarkdown(md), cta: t.cta, link: v.link, footer });
-  const text = `${toText(md)}${t.cta && v.link ? `\n\n${t.cta}: ${v.link}` : ""}\n\nZionstand Academy, ${siteUrl(env)}${off ? `\nStop reminders: ${off}` : ""}`;
+  const text = `${toText(md)}${t.cta && v.link ? `\n\n${t.cta}: ${v.link}` : ""}\n\nZionstand Academy, Lagos, Nigeria, ${siteUrl(env)}\n${why}${off ? `\nStop reminders: ${off}` : ""}`;
   return { subject, html, text, off, kind: t.kind, enabled: t.enabled };
 }
 
@@ -270,10 +273,11 @@ const parseUtc = (s) => Date.parse(String(s || "").replace(" ", "T") + "Z");
 export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}) {
   if (mailMode(env) === "off") return { sent: 0, reason: "email not set up" };
   const { results } = await env.DB.prepare(`
-    SELECT e.user_id, e.course_id, e.created_at AS enrolled_at, u.email, u.name, u.email_token, u.email_opt_out, c.slug, c.title,
+    SELECT e.user_id, e.course_id, e.source, e.created_at AS enrolled_at, u.email, u.name, u.email_token, u.email_opt_out, c.slug, c.title,
       (SELECT MAX(p.completed_at) FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = e.user_id AND l.course_id = e.course_id) AS last_lesson,
       (SELECT MAX(a.created_at) FROM quiz_attempts a JOIN modules m ON m.id = a.module_id WHERE a.user_id = e.user_id AND m.course_id = e.course_id) AS last_quiz,
-      (SELECT MAX(s.updated_at) FROM submissions s JOIN modules m ON m.id = s.module_id WHERE s.user_id = e.user_id AND m.course_id = e.course_id) AS last_sub
+      (SELECT MAX(s.updated_at) FROM submissions s JOIN modules m ON m.id = s.module_id WHERE s.user_id = e.user_id AND m.course_id = e.course_id) AS last_sub,
+      (SELECT x.created_at FROM email_log x WHERE x.dedupe = 'enrolled:' || e.user_id || ':' || e.course_id) AS welcomed_at
     FROM enrollments e JOIN users u ON u.id = e.user_id JOIN courses c ON c.id = e.course_id
     WHERE c.status = 'published' AND u.email_opt_out = 0
       AND NOT EXISTS (SELECT 1 FROM certificates ce WHERE ce.user_id = e.user_id AND ce.course_id = e.course_id)
@@ -287,7 +291,9 @@ export async function dailyReminders(env, { now = Date.now(), limit = 300 } = {}
     if (sent >= limit) break;
     if (fails >= 3) break; // the provider is refusing (for example a daily limit): stop, tomorrow's run retries
     if (recent.has(r.user_id)) continue;
-    const last = Math.max(...[r.enrolled_at, r.last_lesson, r.last_quiz, r.last_sub].map(parseUtc).filter(Number.isFinite));
+    // Enrolled by staff and still waiting for the welcome email (nudges.js welcomePass): no reminder before the welcome.
+    if (r.source === "granted" && !r.welcomed_at && !r.last_lesson && reminderKey(env, r.slug)) continue;
+    const last = Math.max(...[r.enrolled_at, r.welcomed_at, r.last_lesson, r.last_quiz, r.last_sub].map(parseUtc).filter(Number.isFinite));
     const hours = (now - last) / 36e5;
     let key = hours >= 20 && hours < 6 * 24 ? "next_lesson" : hours >= 7 * 24 && hours < 30 * 24 ? "comeback" : "";
     if (!key) continue;

@@ -15,12 +15,12 @@ export function csp(n, formHosts = "") {
 
 export const csrf = (s) => `<input type="hidden" name="_csrf" value="${esc(s.csrf)}">`;
 
-export function render({ title, body, session, n, path = "", desc = "Courses, mentorship, events and corporate training in digital technology from Zionstand Academy.", script = "", status = 200, flash = null, robots = "", formHosts = "", extraCss = "", og = null, bodyClass = "", adminInfo = null }) {
+export function render({ title, body, session, n, path = "", desc = "Courses, mentorship, events and corporate training in digital technology from Zionstand Academy.", script = "", status = 200, flash = null, robots = "", formHosts = "", extraCss = "", og = null, bodyClass = "", adminInfo = null, headers = {} }) {
   const staff = session && (session.user.role === "admin" || session.user.role === "instructor");
-  if (staff && path.startsWith("/admin")) return adminShell({ title, body, session, n, script, status, flash, path, adminInfo, extraCss, formHosts });
+  if (staff && path.startsWith("/admin")) return adminShell({ title, body, session, n, script, status, flash, path, adminInfo, extraCss, formHosts, headers });
   const f = flash ? `<div class="wrap flash-wrap"><div class="flash ${flash.type === "ok" ? "ok" : "err"}" role="status">${esc(flash.text)}</div></div>` : "";
   const html = `<!doctype html><html lang="en" class="no-js"><head>${head({ title, desc, robots, og, n, extraCss })}</head><body${bodyClass ? ` class="${esc(bodyClass)}"` : ""}>${header({ session, path, csrfField: session ? csrf(session) : "" })}<main id="main">${f}${body}</main>${footer()}<script nonce="${n}">${CONFIRM_JS}${script}</script></body></html>`;
-  return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts) });
+  return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts), ...headers });
 }
 
 // Convert a pasted video link into a safe embed. Only YouTube, Vimeo, Cloudflare Stream and direct video files.
@@ -63,13 +63,14 @@ const ICON = {
   check: "M4 12l5 5L20 6", cal: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4", mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
   users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 0 0 0-6M22 21c0-3-2-5-4-5.5",
   award: "M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM8.5 14 7 22l5-3 5 3-1.5-8", card: "M3 6h18v12H3zM3 10h18", mail: "M3 6h18v12H3zM3 7l9 6 9-6", spark: "M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6",
+  star: "M12 3l2.8 5.8 6.2.9-4.5 4.4 1.1 6.2L12 17.4 6.4 20.3l1.1-6.2L3 9.7l6.2-.9z",
   shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", out: "M14 4h6v16h-6M10 16l-4-4 4-4M6 12h10", eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
 };
 const ADMIN_NAV = [
   ["Overview", [["/admin/", "Dashboard", "home"]]],
   ["Learning", [["/admin/courses", "Courses", "book"], ["/admin/progress", "Progress", "chart"], ["/admin/reviews", "Reviews", "check", "reviews"]]],
   ["Live and community", [["/admin/events", "Events", "cal"], ["/admin/workshop", "Workshop", "mic", "", true]]],
-  ["People", [["/admin/students", "Learners", "users", "", true], ["/admin/badges", "Badges", "award"]]],
+  ["People", [["/admin/students", "Learners", "users", "", true], ["/admin/badges", "Badges", "award"], ["/admin/feedback", "Feedback", "star", "feedback", true]]],
   ["Business", [["/admin/orders", "Orders", "card", "", true]]],
   ["Settings", [["/admin/emails", "Emails", "mail", "", true], ["/admin/ai", "AI helpers", "spark", "", true], ["/admin/team", "Team", "shield", "", true]]],
 ];
@@ -94,7 +95,7 @@ const ADMIN_CSS = `body{background:var(--paper)}.ad{display:flex;min-height:100v
 @media(max-width:900px){.ad{flex-direction:column}.ad-side{position:static;height:auto;flex-basis:auto;flex-direction:row;flex-wrap:nowrap;overflow-x:auto;gap:4px;padding:10px}.ad-grp{flex-direction:row}.ad-grp h2,.ad-foot,.ad-brand small{display:none}.ad-side a.it{white-space:nowrap}.ad-brand{padding-right:12px}}
 @media print{.ad-side{display:none}}`;
 
-function adminShell({ title, body, session, n, script, status, flash, path, adminInfo, extraCss, formHosts }) {
+function adminShell({ title, body, session, n, script, status, flash, path, adminInfo, extraCss, formHosts, headers = {} }) {
   const f = flash ? `<div class="flash ${flash.type === "ok" ? "ok" : "err"}" role="status">${esc(flash.text)}</div>` : "";
   const isAdmin = session.user.role === "admin";
   const on = (h) => (h === "/admin/" ? path === "/admin" || path === "/admin/" : path === h || path.startsWith(h + "/") || path.startsWith(h + "."));
@@ -108,5 +109,5 @@ function adminShell({ title, body, session, n, script, status, flash, path, admi
   const initial = esc((session.user.name || session.user.email || "?").trim().charAt(0).toUpperCase());
   const side = `<nav class="ad-side" aria-label="Admin"><a class="ad-brand" href="/admin/">${MARK_SVG(20)}<span>Zionstand<small>Academy admin</small></span></a>${groups}<div class="ad-foot"><a class="it" href="/" target="_blank" rel="noopener">${svg("eye")}View academy</a><div class="ad-me"><i>${initial}</i><span>${esc(session.user.name || session.user.email)}<br><span class="muted">${esc(session.user.role)}</span></span></div><form method="post" action="/logout">${csrf(session)}<button type="submit">${svg("out")}Log out</button></form></div></nav>`;
   const html = `<!doctype html><html lang="en" class="no-js"><head>${head({ title, desc: "Zionstand Academy admin", robots: "noindex", og: null, n, extraCss: ADMIN_CSS + extraCss })}</head><body class="admin"><div class="ad">${side}<main class="ad-main" id="main">${f ? `<div class="ad-flash">${f}</div>` : ""}${body}</main></div><script nonce="${n}">${CONFIRM_JS}${script}</script></body></html>`;
-  return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts) });
+  return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts), ...headers });
 }

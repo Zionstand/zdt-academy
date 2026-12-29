@@ -3,9 +3,10 @@ import { esc, redirect } from "../shared/html.js";
 import * as A from "../shared/auth.js";
 import { renderMarkdown } from "../shared/markdown.js";
 import { render, csrf, videoEmbed, ngn, nonce } from "./ui.js";
-import { payCta, payFormHosts, payEnabled } from "./pay.js";
+import { payCta, payFormHosts, payEnabled, checkout } from "./pay.js";
 import { certificateFor } from "./learning.js";
 import { linkedinButtons } from "./linkedin.js";
+import { courseComments } from "./feedback.js";
 import { sendTemplate, siteUrl, later, mailMode } from "./mail.js";
 import { isPlanCourse, sendPlanWelcome, afterLessonDone, guideEarned } from "./nudges.js";
 import { checkBadges, badgeNote, dashboardShelf } from "./badges.js";
@@ -17,7 +18,16 @@ import { trackCode, CHECK, LOCK } from "./design/art.js";
 import { LAUNCH, trackFor, daysLeft } from "./catalog.js";
 
 const isStaff = (s) => !!s && (s.user.role === "admin" || s.user.role === "instructor");
-const safeNext = (n) => (typeof n === "string" && /^\/[^/\\]/.test(n) ? n : "/dashboard");
+// Only same-site paths (re-checked after URL normalization), with flash query params stripped.
+const safeNext = (n) => {
+  if (typeof n !== "string" || !/^\/(?![/\\])/.test(n)) return "/dashboard";
+  try {
+    const u = new URL(n, "https://x.invalid");
+    if (u.origin !== "https://x.invalid" || !/^\/(?![/\\])/.test(u.pathname)) return "/dashboard";
+    u.searchParams.delete("ok"); u.searchParams.delete("err");
+    return u.pathname + u.search + u.hash;
+  } catch { return "/dashboard"; }
+};
 const iters = (env) => Number(env.AUTH_ITERATIONS) || A.DEFAULT_ITERATIONS;
 export const audit = (env, uid, action, detail = "") => env.DB.prepare("INSERT INTO audit (user_id, action, detail) VALUES (?, ?, ?)").bind(uid, action, String(detail).slice(0, 300)).run().catch(() => {});
 const noCookie = (res) => res;
@@ -70,7 +80,7 @@ export async function coursePage(env, ctx, slug) {
   }).join("");
   const pct = all.length ? Math.round((done.size / all.length) * 100) : 0;
   const cert = has && ctx.session ? await certificateFor(env, ctx.session.user, c) : null;
-  if (cert) cta = `<a class="btn block" href="/certificates/${esc(cert.code)}">View your certificate</a><div class="rail-li">${linkedinButtons(env, { ...cert, course_title: c.title }, { compact: true })}</div>${isPlanCourse(env, c.slug) && guideEarned(env, cert.issued_at) ? '<p class="rail-x"><a href="/rewards/starter-guide"><b>Download your free AI Starter Guide</b></a></p>' : ""}<p class="rail-x"><a href="/learn/${esc(c.slug)}/${(all[0] || {}).id}">Review the lessons</a></p>`;
+  if (cert) cta = `<a class="btn block" href="/certificates/${esc(cert.code)}">${cert.needs_rating ? "Get" : "View"} your certificate</a>${cert.needs_rating ? "" : `<div class="rail-li">${linkedinButtons(env, { ...cert, course_title: c.title }, { compact: true })}</div>`}${isPlanCourse(env, c.slug) && guideEarned(env, cert.issued_at) ? '<p class="rail-x"><a href="/rewards/starter-guide"><b>Download your free AI Starter Guide</b></a></p>' : ""}<p class="rail-x"><a href="/learn/${esc(c.slug)}/${(all[0] || {}).id}">Review the lessons</a></p>`;
   const freeUntil = c.slug === LAUNCH.freeCourse && !(c.price_ngn > 0) && daysLeft(LAUNCH.freeUntil) >= 0;
   const paid = c.price_ngn > 0;
   const trust = [...(paid ? (payEnabled(env) ? ["Secure checkout by Paystack", "Card, bank transfer or USSD"] : ["Enrolment confirmed by our team"]) : ["No payment details needed"]), "Certificate with public verification", "Works on your phone, text and video"];
@@ -78,7 +88,7 @@ export async function coursePage(env, ctx, slug) {
   const body = `<section class="ch ch--void cd-hero"><div class="stage-grid" aria-hidden="true"></div><div class="wrap cd-hero-in"><div class="cd-copy"><p class="micro crumbs"><a href="/courses">Catalogue</a><span>/</span>${t ? `<a href="/courses#track-${t.id}">${trackCode(t.id)} ${esc(t.title)}</a>` : "<span>Course</span>"}${c.status !== "published" ? `<span class="tag tag--draft">Draft, staff only</span>` : ""}</p><h1 class="t-display">${esc(c.title)}</h1><p class="lead">${esc(c.summary)}</p>${freeUntil ? `<p class="micro note">Free until ${esc(LAUNCH.freeUntilLabel)}</p>` : ""}</div><div class="cd-cover" data-reveal>${coverArt(c)}</div></div>
 <div class="wrap"><dl class="tele-strip">${tele.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></div></section>
 <div class="ch ch--paper cd"><div class="wrap cd-grid"><div class="cd-main">${c.description_md ? `<section aria-labelledby="about-h"><p class="micro cd-k">About this course</p><h2 id="about-h" class="vh">About this course</h2><div class="prose">${renderMarkdown(c.description_md)}</div></section>` : ""}
-<section class="cd-syll" aria-labelledby="curr-h"><header class="cd-syll-h"><p class="micro cd-k">Curriculum</p><h2 id="curr-h">The syllabus</h2><p class="micro">${curr.length} module${curr.length === 1 ? "" : "s"} &middot; ${all.length} lesson${all.length === 1 ? "" : "s"}${mins ? ` &middot; ${mins} min` : ""}</p></header>${syll ? `<ol class="mods">${syll}</ol>` : '<p class="muted">Lessons are being added.</p>'}</section>${await courseResources(env, c.id, has)}</div>
+<section class="cd-syll" aria-labelledby="curr-h"><header class="cd-syll-h"><p class="micro cd-k">Curriculum</p><h2 id="curr-h">The syllabus</h2><p class="micro">${curr.length} module${curr.length === 1 ? "" : "s"} &middot; ${all.length} lesson${all.length === 1 ? "" : "s"}${mins ? ` &middot; ${mins} min` : ""}</p></header>${syll ? `<ol class="mods">${syll}</ol>` : '<p class="muted">Lessons are being added.</p>'}</section>${await courseResources(env, c.id, has)}${await courseComments(env, c.id)}</div>
 <aside class="rail" aria-label="Enrolment"><div class="rail-in">${has && all.length ? `<div class="rail-prog"><p class="micro">Your progress <b>${pct}%</b></p><div class="bar"><i style="width:${pct}%"></i></div></div>` : !paid ? `<p class="rail-price">Free</p>` : ""}${cta}<ul class="trust">${trust.map((x) => `<li>${CHECK}<span>${x}</span></li>`).join("")}</ul>${paid ? `<p class="rail-legal">Before you pay, read our <a href="/refunds">refund policy</a> and <a href="/terms">terms</a>.</p>` : ""}</div></aside></div></div>`;
   return render({ ...ctx, bodyClass: "pg-course", title: `${c.title} | Zionstand Academy`, desc: c.summary, body, robots: c.status === "published" ? "" : "noindex", formHosts: payFormHosts(env) });
 }
@@ -166,25 +176,74 @@ export async function dashboard(env, ctx) {
 // ---------- auth ----------
 const box = (inner) => `<div class="authbox"><div class="card">${inner}</div></div>`;
 
-export function loginPage(ctx, { next = "", msg = "", email = "", status = 200 } = {}) {
-  return render({ ...ctx, status, title: "Log in | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Log in</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/login"><input type="hidden" name="next" value="${esc(next)}"><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(email)}" autocomplete="username" required autofocus><label for="p">Password</label><input id="p" type="password" name="password" autocomplete="current-password" required><p style="margin-top:20px"><button class="btn" type="submit">Log in</button></p></form><p class="small muted" style="margin-top:16px">New here? <a href="/signup${next ? "?next=" + encodeURIComponent(next) : ""}">Create a free account</a>. <a href="/forgot">Forgot your password?</a></p>`) });
+export function loginPage(ctx, { next = "", msg = "", email = "", status = 200, headers = {} } = {}) {
+  return render({ ...ctx, status, headers, title: "Log in | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Log in</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/login"><input type="hidden" name="next" value="${esc(next)}"><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(email)}" autocomplete="username" required autofocus><label for="p">Password</label><input id="p" type="password" name="password" autocomplete="current-password" required><p style="margin-top:20px"><button class="btn" type="submit">Log in</button></p></form><p class="small muted" style="margin-top:16px">New here? <a href="/signup${next ? "?next=" + encodeURIComponent(next) : ""}">Create a free account</a>. <a href="/forgot">Forgot your password?</a></p>`) });
 }
 
 export async function loginPost(request, env, ctx) {
   if (!A.originOk(request)) return new Response("Forbidden", { status: 403 });
   const f = await request.formData();
   const email = String(f.get("email") || "").trim().toLowerCase().slice(0, 200), pw = String(f.get("password") || "").slice(0, 300), next = safeNext(f.get("next"));
-  const kIp = "ip:" + A.clientIp(request), kEm = "em:" + email;
-  if ((await A.rateLimited(env.DB, kIp, 15)) || (await A.rateLimited(env.DB, kEm, 6))) return loginPage(ctx, { next, email, msg: "Too many attempts. Wait 15 minutes and try again.", status: 429 });
-  const u = A.emailOk(email) ? await env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first() : null;
+  const kIp = "ip:" + A.clientIp(request);
+  const validEmail = A.emailOk(email);
+  // Enforce IP rate limit (password spraying) and stateful account lockout (distributed brute-force) together.
+  const [ipLimited, lock] = await Promise.all([
+    A.rateLimited(env.DB, kIp, 15),
+    validEmail ? A.getAccountLockout(env.DB, email) : Promise.resolve({ locked: false, retryAfter: 0 }),
+  ]);
+  if (ipLimited || lock.locked) {
+    const retryAfter = Math.max(ipLimited ? 900 : 0, lock.retryAfter || 0, 1);
+    return loginPage(ctx, { next, email, msg: "Too many failed sign-in attempts. Please wait and try again, or reset your password.", status: 429, headers: { "retry-after": String(retryAfter) } });
+  }
+  const u = validEmail ? await env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first() : null;
   const ok = u ? await A.verifyPassword(pw, u) : (await A.dummyVerify(pw), false);
-  if (!ok) { await A.recordFailure(env.DB, kIp); await A.recordFailure(env.DB, kEm); return loginPage(ctx, { next, email, msg: "Email or password is not right. Check both and try again.", status: 401 }); }
-  await A.clearFailures(env.DB, kEm);
-  return redirect(next, 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, u.id)) });
+  if (!ok) {
+    await A.recordFailure(env.DB, kIp);
+    const nextLock = validEmail ? await A.recordAccountFailure(env.DB, email) : { locked: false, justLocked: false, retryAfter: 0, lockoutCount: 0, durationSec: 0 };
+    if (nextLock.justLocked && u) {
+      await audit(env, u.id, "account_locked", `${email} (${nextLock.lockoutCount}x, ${Math.round(nextLock.durationSec / 60)}m)`);
+    }
+    if (nextLock.locked) {
+      return loginPage(ctx, { next, email, msg: "Too many failed sign-in attempts. Please wait and try again, or reset your password.", status: 429, headers: { "retry-after": String(Math.max(1, nextLock.retryAfter)) } });
+    }
+    return loginPage(ctx, { next, email, msg: "Email or password is not right. Check both and try again.", status: 401 });
+  }
+  await A.clearAccountLockout(env.DB, email);
+  const token = await A.createSession(env.DB, u.id, u.pw_hash);
+  if (!token) return loginPage(ctx, { next, email, msg: "Your password was just changed. Log in with the new one.", status: 401 });
+  return redirect(next, 303, { "set-cookie": A.sessionCookie(token) });
 }
 
-export function signupPage(ctx, { next = "", msg = "", v = {}, status = 200 } = {}) {
-  return render({ ...ctx, status, title: "Create your account | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Create your free account</h1><p class="muted small" style="margin-top:6px">Free courses are open to everyone.</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/signup"><input type="hidden" name="next" value="${esc(next)}"><label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" autocomplete="name" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required><label for="ph">WhatsApp number <small class="muted">(optional, for class reminders)</small></label><input id="ph" type="tel" name="phone" value="${esc(v.phone || "")}" inputmode="tel" autocomplete="tel" placeholder="+234 803 000 0000" maxlength="30"><label for="p">Password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label class="check"><input type="checkbox" name="consent" value="1"${v.consent ? " checked" : ""} required> <span>I agree to the <a href="/terms" target="_blank" rel="noopener">terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy notice</a>, and to get emails about my courses. I can turn off reminders at any time in my account.</span></label><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><p style="margin-top:20px"><button class="btn" type="submit">Create account</button></p></form><p class="small muted" style="margin-top:16px">Already registered? <a href="/login${next ? "?next=" + encodeURIComponent(next) : ""}">Log in</a></p>`) });
+// ---------- which course a sign-up is for ----------
+// A course page or lesson opened while logged out is remembered in a cookie for a week, so sign-up still knows the
+// course when the visitor gets there another way ("Start free" in the header, the home page, or a visit days later).
+export const COURSE_COOKIE = "__Host-course";
+const courseCookie = (slug, maxAge) => `${COURSE_COOKIE}=${slug}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+export function rememberCourse(ctx, res, slug) {
+  if (ctx.session || res.status === 404) return res;
+  const h = new Headers(res.headers);
+  h.append("set-cookie", courseCookie(slug, 60 * 60 * 24 * 7));
+  return new Response(res.body, { status: res.status, headers: h });
+}
+// "/courses/<slug>" and "/learn/<slug>/...", with or without a query string such as ?utm_source=...
+async function courseFromPath(env, path) {
+  const m = /^\/(?:courses|learn)\/([a-z0-9-]{1,120})(?:[/?#]|$)/.exec(path || "");
+  return m ? env.DB.prepare("SELECT slug, title, price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(m[1]).first() : null;
+}
+// A "next" in the link wins. The remembered course only fills in when the link names no destination.
+export async function signupGet(request, env, ctx, next) {
+  const slug = next ? "" : A.parseCookies(request)[COURSE_COOKIE] || "";
+  if (/^[a-z0-9-]{1,120}$/.test(slug) && (await courseFromPath(env, `/courses/${slug}`))) next = `/courses/${slug}`;
+  return signupPage(env, ctx, { next });
+}
+
+export async function signupPage(env, ctx, { next = "", msg = "", v = {}, status = 200 } = {}) {
+  const c = await courseFromPath(env, next);
+  const pays = !!c && c.price_ngn > 0;
+  const intro = !c ? "Free courses are open to everyone."
+    : `${pays ? `You are joining <b>${esc(c.title)}</b> (${ngn(c.price_ngn)}). ${payEnabled(env) ? `Next step: secure payment by Paystack. Read our <a href="/refunds" target="_blank" rel="noopener">refund policy</a> before you pay.` : "Create your account first, then request access on the course page."}` : `You are joining <b>${esc(c.title)}</b>, free. We enrol you as soon as your account is ready.`} <a href="/signup?next=%2Fdashboard">Just create an account</a>`;
+  const button = !c ? "Create account" : !pays ? "Create account and start" : payEnabled(env) ? "Create account and pay" : "Create account";
+  return render({ ...ctx, status, formHosts: pays ? payFormHosts(env) : "", title: "Create your account | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Create your free account</h1><p class="muted small" style="margin-top:6px">${intro}</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/signup"><input type="hidden" name="next" value="${esc(next)}"><label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" autocomplete="name" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required><label for="ph">WhatsApp number <small class="muted">(optional, for class reminders)</small></label><input id="ph" type="tel" name="phone" value="${esc(v.phone || "")}" inputmode="tel" autocomplete="tel" placeholder="+234 803 000 0000" maxlength="30"><label for="p">Password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label class="check"><input type="checkbox" name="consent" value="1"${v.consent ? " checked" : ""} required> <span>I agree to the <a href="/terms" target="_blank" rel="noopener">terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy notice</a>, and to get emails about my courses. I can turn off reminders at any time in my account.</span></label><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><p style="margin-top:20px"><button class="btn" type="submit">${button}</button></p></form><p class="small muted" style="margin-top:16px">Already registered? <a href="/login${next ? "?next=" + encodeURIComponent(next) : ""}">Log in</a></p>`) });
 }
 
 export async function signupPost(request, env, ctx) {
@@ -195,44 +254,54 @@ export async function signupPost(request, env, ctx) {
   const v = { name, email, phone, consent };
   if (f.get("website")) return redirect("/");
   const k = "su:" + A.clientIp(request);
-  if (await A.rateLimited(env.DB, k, 6, 3600)) return signupPage(ctx, { next, v, msg: "Too many sign-ups from this network. Try again in an hour.", status: 429 });
-  if (!name) return signupPage(ctx, { next, v, msg: "Enter your name.", status: 400 });
-  if (!A.emailOk(email)) return signupPage(ctx, { next, v, msg: "Enter a valid email address.", status: 400 });
+  if (await A.rateLimited(env.DB, k, 6, 3600)) return signupPage(env, ctx, { next, v, msg: "Too many sign-ups from this network. Try again in an hour.", status: 429 });
+  if (!name) return signupPage(env, ctx, { next, v, msg: "Enter your name.", status: 400 });
+  if (!A.emailOk(email)) return signupPage(env, ctx, { next, v, msg: "Enter a valid email address.", status: 400 });
   const prob = A.passwordProblem(pw);
-  if (prob) return signupPage(ctx, { next, v, msg: prob, status: 400 });
-  if (phone && !/^\+?[0-9 ()-]{7,30}$/.test(phone)) return signupPage(ctx, { next, v, msg: "Enter a WhatsApp number with digits only, like +234 803 000 0000, or leave it empty.", status: 400 });
-  if (!consent) return signupPage(ctx, { next, v, msg: "Please tick the box to agree to the terms and privacy notice.", status: 400 });
+  if (prob) return signupPage(env, ctx, { next, v, msg: prob, status: 400 });
+  if (phone && !/^\+?[0-9 ()-]{7,30}$/.test(phone)) return signupPage(env, ctx, { next, v, msg: "Enter a WhatsApp number with digits only, like +234 803 000 0000, or leave it empty.", status: 400 });
+  if (!consent) return signupPage(env, ctx, { next, v, msg: "Please tick the box to agree to the terms and privacy notice.", status: 400 });
   await A.recordFailure(env.DB, k);
-  if (await env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first()) return signupPage(ctx, { next, v, msg: "That email already has an account. Try logging in.", status: 409 });
+  if (await env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first()) return signupPage(env, ctx, { next, v, msg: "That email already has an account. Try logging in.", status: 409 });
   const h = await A.hashPassword(pw, iters(env));
   const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role, phone, consent_at) VALUES (?, ?, ?, ?, ?, 'student', ?, datetime('now'))").bind(email, name, h.hash, h.salt, h.iterations, phone).run();
   await audit(env, r.meta.last_row_id, "signup", email);
   await later(ctx, sendTemplate(env, "welcome", { id: r.meta.last_row_id, email, name }, { link: `${siteUrl(env)}/` }, { dedupe: `welcome:${r.meta.last_row_id}` }));
-  const cookie = { "set-cookie": A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id)) };
-  // Signed up from a free course page: enrol straight away and open Lesson 1. Paid courses never auto-enrol.
-  const m = /^\/courses\/([a-z0-9-]{1,120})\/?$/.exec(next);
-  if (m) {
-    try {
-      const c = await env.DB.prepare("SELECT price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(m[1]).first();
-      if (c && !(c.price_ngn > 0)) {
-        const res = await enroll(env, { ...ctx, session: { user: { id: r.meta.last_row_id, email, name, role: "student" } } }, m[1]);
-        const to = res.headers.get("location");
-        if (to && to.startsWith("/")) return redirect(to, 303, cookie);
-      }
-    } catch (e) {
-      console.error("signup auto-enrol failed", m[1], e && e.message); // the account exists: still sign them in
+  const cookie = A.sessionCookie(await A.createSession(env.DB, r.meta.last_row_id));
+  const go = (to) => {
+    const res = redirect(to, 303, { "set-cookie": cookie });
+    res.headers.append("set-cookie", courseCookie("", 0));
+    return res;
+  };
+  // Signed up for a course: a free one enrols straight away and opens the lesson; a paid one goes on to its checkout
+  // and never enrols before payment.
+  try {
+    const c = await courseFromPath(env, next);
+    const as = { ...ctx, session: { user: { id: r.meta.last_row_id, email, name, role: "student" } } };
+    if (c && c.price_ngn > 0) return go(payEnabled(env) ? (await checkout(request, env, as, c.slug)).headers.get("location") : `/courses/${c.slug}`);
+    if (c) {
+      const first = (await enroll(env, as, c.slug)).headers.get("location");
+      return go(next.startsWith("/learn/") ? next : first || next);
     }
+  } catch (e) {
+    console.error("signup course step failed", next, e && e.message); // the account exists: still sign them in
   }
-  return redirect(next, 303, cookie);
+  return go(next);
 }
 
-export async function setupGet(env, ctx, url, reset) {
+// These pages carry a one-time token in their address, so it must never reach another site. "same-origin" does that and,
+// unlike "no-referrer", still lets browsers send the real Origin on the form post, which originOk() needs.
+const TOKEN_PAGE = { "referrer-policy": "same-origin" };
+export async function setupGet(request, env, ctx, url, reset) {
+  const k = `sg:${A.clientIp(request)}`;
+  if (await A.rateLimited(env.DB, k, 30, 3600)) return render({ ...ctx, status: 429, title: "Too many attempts", robots: "noindex", headers: TOKEN_PAGE, body: box(`<h1 style="font-size:1.6rem">Too many attempts</h1><p class="muted" style="margin-top:8px">Please try again in an hour.</p>`) });
+  await A.recordFailure(env.DB, k);
   const row = await A.findSetupToken(env.DB, url.searchParams.get("token") || "");
-  if (!row) return render({ ...ctx, status: 410, title: "Link expired", robots: "noindex", body: box(`<h1 style="font-size:1.6rem">This link has expired</h1><p class="muted" style="margin-top:8px">Links work once and last 24 hours. Ask for a new one.</p>`) });
+  if (!row) return render({ ...ctx, status: 410, title: "Link expired", robots: "noindex", headers: TOKEN_PAGE, body: box(`<h1 style="font-size:1.6rem">This link has expired</h1><p class="muted" style="margin-top:8px">Links work once and last 24 hours. Ask for a new one.</p>`) });
   return setupForm(ctx, url.searchParams.get("token"), reset);
 }
 function setupForm(ctx, token, reset, msg = "", v = {}) {
-  return render({ ...ctx, status: msg ? 400 : 200, title: reset ? "Set a new password" : "Create your account", robots: "noindex", body: box(`<h1 style="font-size:1.6rem">${reset ? "Set a new password" : "Create your staff account"}</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="${reset ? "/reset" : "/setup"}"><input type="hidden" name="token" value="${esc(token)}">${reset ? "" : `<label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required>`}<label for="p">New password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="p2">Repeat password</label><input id="p2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:20px"><button class="btn" type="submit">${reset ? "Save password" : "Create account"}</button></p></form>`) });
+  return render({ ...ctx, status: msg ? 400 : 200, title: reset ? "Set a new password" : "Create your account", robots: "noindex", headers: TOKEN_PAGE, body: box(`<h1 style="font-size:1.6rem">${reset ? "Set a new password" : "Create your staff account"}</h1>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="${reset ? "/reset" : "/setup"}"><input type="hidden" name="token" value="${esc(token)}">${reset ? "" : `<label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required>`}<label for="p">New password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label for="p2">Repeat password</label><input id="p2" type="password" name="password2" autocomplete="new-password" required><p style="margin-top:20px"><button class="btn" type="submit">${reset ? "Save password" : "Create account"}</button></p></form>`) });
 }
 
 export async function setupPost(request, env, ctx, reset) {
@@ -261,15 +330,19 @@ export async function setupPost(request, env, ctx, reset) {
   let uid;
   if (reset) {
     uid = Number(row.role.slice(6));
+    const ru = await env.DB.prepare("SELECT email FROM users WHERE id = ?").bind(uid).first();
     await env.DB.prepare("UPDATE users SET pw_hash=?, pw_salt=?, iterations=? WHERE id=?").bind(h.hash, h.salt, h.iterations, uid).run();
     await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(uid).run();
+    if (ru?.email) await A.clearAccountLockout(env.DB, ru.email);
     await audit(env, uid, "password_reset");
   } else {
     const r = await env.DB.prepare("INSERT INTO users (email, name, pw_hash, pw_salt, iterations, role) VALUES (?, ?, ?, ?, ?, ?)").bind(email, name, h.hash, h.salt, h.iterations, row.role === "admin" ? "admin" : "instructor").run();
     uid = r.meta.last_row_id;
     await audit(env, uid, "staff_created", email);
   }
-  return redirect(reset ? "/dashboard" : "/admin/", 303, { "set-cookie": A.sessionCookie(await A.createSession(env.DB, uid)) });
+  const session = await A.createSession(env.DB, uid, h.hash);
+  if (!session) return redirect("/login?err=" + encodeURIComponent("Your password was changed again. Log in with the newest one."));
+  return redirect(reset ? "/dashboard" : "/admin/", 303, { "set-cookie": A.sessionCookie(session) });
 }
 
 export async function accountPage(env, ctx, flash) {
@@ -292,9 +365,20 @@ export async function accountPost(env, ctx, f, request) {
   if (prob) return err(prob);
   if (pw !== String(f.get("password2") || "")) return err("The two new passwords do not match.");
   const h = await A.hashPassword(pw, iters(env));
-  await env.DB.prepare("UPDATE users SET pw_hash=?, pw_salt=?, iterations=? WHERE id=?").bind(h.hash, h.salt, h.iterations, u.id).run();
-  await env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?").bind(u.id, await A.sha256(A.parseCookies(request)[A.COOKIE] || "")).run();
-  return redirect("/account?ok=" + encodeURIComponent("Password changed. Other sessions were signed out."));
+  // Rotate the current session as well as signing out every other session, and record the change in audit.
+  // Every step holds only while the password this request checked (then the one it saved) is still current, so a reset
+  // that lands part-way through is never overwritten, signed out, or followed by a session from this older request.
+  const stale = () => redirect("/login?err=" + encodeURIComponent("Your password was just reset. Log in with the new one."));
+  const [saved] = await env.DB.batch([
+    env.DB.prepare("UPDATE users SET pw_hash=?, pw_salt=?, iterations=? WHERE id=? AND pw_hash=?").bind(h.hash, h.salt, h.iterations, u.id, u.pw_hash),
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?1 AND EXISTS (SELECT 1 FROM users WHERE id = ?1 AND pw_hash = ?2)").bind(u.id, h.hash),
+  ]);
+  if (!saved.meta?.changes) return stale();
+  await audit(env, u.id, "password_changed");
+  await A.clearAccountLockout(env.DB, u.email);
+  const fresh = await A.createSession(env.DB, u.id, h.hash);
+  if (!fresh) return stale();
+  return redirect("/account?ok=" + encodeURIComponent("Password changed. Other sessions were signed out."), 303, { "set-cookie": A.sessionCookie(fresh) });
 }
 
 export async function namePost(env, ctx, f) {

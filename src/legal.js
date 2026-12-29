@@ -67,16 +67,18 @@ This notice explains how ${OWNER} uses personal data in Zionstand Academy. We pr
 
 - **Account details:** your name, email address, your WhatsApp number if you give it, when you agreed to our terms and privacy notice, and a scrambled (hashed) version of your password. We never store your password itself.
 - **Learning records:** courses you enrol in, lessons completed, quiz answers and scores, assignments you submit, AI practice feedback and practice quizzes you ask for, badges and certificates.
+- **Course feedback:** your star rating, what helped you most, any comment you write, and whether you let us show that comment with your name.
 - **Payment records:** the course, amount, date, status and Paystack reference for each payment. Paystack handles your card or bank details; we do not receive them.
 - **Event and workshop sign-ups:** your name, email address and, if you give them, your WhatsApp number, role, the task you want help with, where you heard about us, and when you agreed to be contacted.
 - **Email records:** which emails we sent you and whether they were delivered, and your reminder preference.
 - **Files staff upload:** lesson images, worksheets and other course resources. Learners do not upload files to us.
-- **Technical data:** your IP address for security and rate limiting, and a login cookie that keeps you signed in. We do not use advertising or tracking cookies in the Academy.
+- **Technical data:** your IP address for security and rate limiting, a login cookie that keeps you signed in, and a cookie that remembers for 7 days the last course page you opened before signing up, so we can enrol you in it. We do not use advertising or tracking cookies in the Academy.
 
 ## Why we use it
 
 - To run your account, give you access to courses and track your progress (performance of our contract with you).
 - To issue certificates and let others check them (contract, and your choice to share the check number).
+- To improve our courses using your feedback (legitimate interest). We show a comment on a course page with your name only if you tick the box to allow it (consent). You can untick it on your certificate page at any time, and the comment comes down straight away.
 - To take payment and keep financial records (contract and legal obligation).
 - To send account emails such as receipts and password resets (contract), and lesson reminders and course news (legitimate interest; you can switch these off at any time on your [account page](/account) or from any reminder).
 - To keep the Academy secure and prevent abuse (legitimate interest).

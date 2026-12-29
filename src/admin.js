@@ -4,7 +4,7 @@ import * as A from "../shared/auth.js";
 import { renderMarkdown } from "../shared/markdown.js";
 import { render, csrf, ngn, pageArgs, searchBox, pager } from "./ui.js";
 import { audit, notFound } from "./student.js";
-import { adminOrders, payMode } from "./pay.js";
+import { adminOrders, payMode, ensureRefundsTable, REFUNDED_KOBO } from "./pay.js";
 import * as L from "./learning.js";
 import * as E from "./emailadmin.js";
 import * as BG from "./badges.js";
@@ -14,6 +14,7 @@ import * as EV from "./events.js";
 import * as F from "./files.js";
 import * as N from "./nudges.js";
 import * as T from "./aitutor.js";
+import * as FB from "./feedback.js";
 
 const back = (path, ok, err) => redirect(`${path}?${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
 const int = (v, d = 0) => { const n = parseInt(String(v), 10); return Number.isFinite(n) ? n : d; };
@@ -25,15 +26,17 @@ const PREVIEW_JS = `(function(){var f=document.querySelector('form[data-csrf]'),
 
 async function overview(env, ctx) {
   const DB = env.DB;
+  await ensureRefundsTable(env);
   const k = await DB.prepare(`SELECT
     (SELECT COUNT(*) FROM users WHERE role='student') AS learners,
     (SELECT COUNT(*) FROM users WHERE role='student' AND created_at >= datetime('now','-7 days')) AS new7,
     (SELECT COUNT(DISTINCT user_id) FROM progress WHERE completed_at >= datetime('now','-7 days')) AS active7,
-    (SELECT COALESCE(SUM(amount_kobo),0) FROM orders WHERE status='paid' AND COALESCE(paid_at,created_at) >= strftime('%Y-%m-01','now')) AS rev_kobo,
-    (SELECT COUNT(*) FROM orders WHERE status='paid' AND COALESCE(paid_at,created_at) >= strftime('%Y-%m-01','now')) AS rev_n,
+    (SELECT COALESCE(SUM(amount_kobo - ${REFUNDED_KOBO}),0) FROM orders WHERE status='paid' AND COALESCE(paid_at,created_at) >= strftime('%Y-%m-01','now')) AS rev_kobo,
+    (SELECT COUNT(*) FROM orders WHERE status='paid' AND ${REFUNDED_KOBO} < amount_kobo AND COALESCE(paid_at,created_at) >= strftime('%Y-%m-01','now')) AS rev_n,
     (SELECT COUNT(*) FROM certificates) AS certs,
     (SELECT COUNT(*) FROM certificates WHERE issued_at >= datetime('now','-7 days')) AS certs7,
     (SELECT COUNT(*) FROM submissions WHERE status='submitted') AS waiting,
+    (SELECT COUNT(*) FROM course_feedback WHERE status='pending') AS comments,
     (SELECT COUNT(*) FROM courses WHERE status='draft') AS drafts,
     (SELECT COUNT(*) FROM email_log WHERE status='failed' AND created_at >= datetime('now','-7 days')) AS mailfail`).first();
   const weeks = (await DB.prepare("SELECT CAST((julianday('now') - julianday(created_at)) / 7 AS INTEGER) AS w, COUNT(*) AS n FROM enrollments WHERE created_at >= datetime('now','-56 days') GROUP BY w").all()).results;
@@ -56,6 +59,7 @@ async function overview(env, ctx) {
   const todo = (href, text, n, doneText) => n ? `<a class="todo" href="${href}"><span>${text}</span><b>${num(n)}</b></a>` : doneText ? `<div class="todo done"><span>${doneText}</span><b>0</b></div>` : "";
   const todos = [
     todo("/admin/reviews", "Assignments waiting for review", k.waiting, "No assignments waiting"),
+    ctx.session.user.role === "admin" ? todo("/admin/feedback", "Learner comments waiting for approval", k.comments, "") : "",
     todo("/admin/courses", "Draft courses not yet published", k.drafts, ""),
     ctx.session.user.role === "admin" && ws && ws.n ? `<a class="todo" href="/admin/workshop"><span>Workshop registrations${ws.n7 ? `, ${num(ws.n7)} this week` : ""}</span><b>${num(ws.n)}</b></a>` : "",
     ctx.session.user.role === "admin" ? todo("/admin/emails", "Emails that failed in the last 7 days", k.mailfail, "") : "",
@@ -78,43 +82,63 @@ async function coursesList(env, ctx) {
 async function courseEditor(env, ctx, id, url = null) {
   const c = id ? await env.DB.prepare("SELECT * FROM courses WHERE id = ?").bind(id).first() : { id: "", slug: "", title: "", summary: "", description_md: "", cover: "", level: "Beginner", price_ngn: 0, status: "draft", position: 0 };
   if (!c) return null;
+  const admin = ctx.session.user.role === "admin";
   let curr = "";
   if (id) {
     const { results: mods } = await env.DB.prepare("SELECT m.*, (SELECT COUNT(*) FROM quiz_questions q WHERE q.module_id = m.id) AS qn FROM modules m WHERE m.course_id = ? ORDER BY m.position, m.id").bind(id).all();
     const { results: les } = await env.DB.prepare("SELECT id, module_id, title, position, free_preview, video_url FROM lessons WHERE course_id = ? ORDER BY position, id").bind(id).all();
-    const pa = pageArgs(url), enrWhere = `e.course_id = ?1${pa.q ? " AND (u.email LIKE ?2 ESCAPE '\\' OR u.name LIKE ?2 ESCAPE '\\')" : ""}`, enrBind = pa.q ? [id, pa.like] : [id];
+    const pa = admin ? pageArgs(url) : { q: "", like: "", per: 50, offset: 0, page: 1 };
+    const enrWhere = `e.course_id = ?1${admin && pa.q ? " AND (u.email LIKE ?2 ESCAPE '\\' OR u.name LIKE ?2 ESCAPE '\\')" : ""}`;
+    const enrBind = admin && pa.q ? [id, pa.like] : [id];
     const enrTotal = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM enrollments e JOIN users u ON u.id = e.user_id WHERE ${enrWhere}`).bind(...enrBind).first()).n;
-    const { results: enr } = await env.DB.prepare(`SELECT u.id, u.email, u.name, e.source FROM enrollments e JOIN users u ON u.id = e.user_id WHERE ${enrWhere} ORDER BY e.created_at DESC LIMIT ${pa.per} OFFSET ${pa.offset}`).bind(...enrBind).all();
+    const enr = admin ? (await env.DB.prepare(`SELECT u.id, u.email, u.name, e.source FROM enrollments e JOIN users u ON u.id = e.user_id WHERE ${enrWhere} ORDER BY e.created_at DESC LIMIT ${pa.per} OFFSET ${pa.offset}`).bind(...enrBind).all()).results : [];
     const enrNav = { box: searchBox(`/admin/courses/${id}`, pa.q, "Search learners on this course"), pages: pager(`/admin/courses/${id}`, pa, enrTotal) };
-    curr = `<div class="row sb" style="margin:36px 0 12px"><h2>Curriculum</h2><a class="btn sec sm" href="/admin/courses/${id}/progress">Learner progress</a></div>${mods.map((m) => `<div class="card" style="margin-bottom:14px"><form method="post" action="/admin/modules/save" class="row">${csrf(ctx.session)}<input type="hidden" name="id" value="${m.id}"><input type="hidden" name="course_id" value="${id}"><input type="text" name="title" value="${esc(m.title)}" aria-label="Module title" style="flex:1;min-width:200px" required><input type="number" name="position" value="${m.position}" aria-label="Order" style="width:80px"><button class="btn sec sm" type="submit">Save module</button></form><form method="post" action="/admin/modules/delete" data-confirm="Delete this module and all its lessons?" style="margin-top:8px">${csrf(ctx.session)}<input type="hidden" name="id" value="${m.id}"><input type="hidden" name="course_id" value="${id}"><button class="btn bad sm" type="submit">Delete module</button> <a class="btn sec sm" href="/admin/modules/${m.id}">Checkpoint: ${m.qn} quiz question${m.qn === 1 ? "" : "s"}${m.assignment_md ? ", assignment" : ", no assignment"}</a></form><ul style="list-style:none;padding:0;margin:14px 0">${les.filter((l) => l.module_id === m.id).map((l) => `<li style="padding:8px 0;border-top:1px solid #e8e3d9" class="row sb"><a href="/admin/lessons/${l.id}">${esc(l.title)}</a><span class="small muted">#${l.position}${l.free_preview ? " &middot; free preview" : ""}${l.video_url ? " &middot; video" : ""}</span></li>`).join("") || '<li class="muted small">No lessons yet.</li>'}</ul><form method="post" action="/admin/lessons/new" class="row">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="hidden" name="module_id" value="${m.id}"><input type="text" name="title" placeholder="New lesson title" aria-label="New lesson title" style="flex:1;min-width:200px" required><button class="btn sm" type="submit">Add lesson</button></form></div>`).join("")}
+    const canDelMod = admin || !(await courseLockedForInstructor(env, id));
+    curr = `<div class="row sb" style="margin:36px 0 12px"><h2>Curriculum</h2><a class="btn sec sm" href="/admin/courses/${id}/progress">Learner progress</a></div>${mods.map((m) => `<div class="card" style="margin-bottom:14px"><form method="post" action="/admin/modules/save" class="row">${csrf(ctx.session)}<input type="hidden" name="id" value="${m.id}"><input type="hidden" name="course_id" value="${id}"><input type="text" name="title" value="${esc(m.title)}" aria-label="Module title" style="flex:1;min-width:200px" required><input type="number" name="position" value="${m.position}" aria-label="Order" style="width:80px"><button class="btn sec sm" type="submit">Save module</button></form><div class="row" style="margin-top:8px">${canDelMod ? `<form method="post" action="/admin/modules/delete" data-confirm="Delete this module and all its lessons?" style="margin:0">${csrf(ctx.session)}<input type="hidden" name="id" value="${m.id}"><input type="hidden" name="course_id" value="${id}"><button class="btn bad sm" type="submit">Delete module</button></form>` : ""} <a class="btn sec sm" href="/admin/modules/${m.id}">Checkpoint: ${m.qn} quiz question${m.qn === 1 ? "" : "s"}${m.assignment_md ? ", assignment" : ", no assignment"}</a></div><ul style="list-style:none;padding:0;margin:14px 0">${les.filter((l) => l.module_id === m.id).map((l) => `<li style="padding:8px 0;border-top:1px solid #e8e3d9" class="row sb"><a href="/admin/lessons/${l.id}">${esc(l.title)}</a><span class="small muted">#${l.position}${l.free_preview ? " &middot; free preview" : ""}${l.video_url ? " &middot; video" : ""}</span></li>`).join("") || '<li class="muted small">No lessons yet.</li>'}</ul><form method="post" action="/admin/lessons/new" class="row">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="hidden" name="module_id" value="${m.id}"><input type="text" name="title" placeholder="New lesson title" aria-label="New lesson title" style="flex:1;min-width:200px" required><button class="btn sm" type="submit">Add lesson</button></form></div>`).join("")}
 <form method="post" action="/admin/modules/save" class="card row">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="text" name="title" placeholder="New module title, e.g. Getting started" aria-label="New module title" style="flex:1;min-width:200px" required><button class="btn" type="submit">Add module</button></form>
-<h2 style="margin:36px 0 12px">Access</h2><p class="muted small">Students on free courses enrol themselves. For paid courses, grant access here by email (the person must have signed up first).</p>
+<h2 style="margin:36px 0 12px">Access</h2>${admin ? `<p class="muted small">Students on free courses enrol themselves. For paid courses, grant access here by email (the person must have signed up first).</p>
 <form method="post" action="/admin/enroll" class="row" style="margin:12px 0">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="email" name="email" placeholder="student@email.com" aria-label="Student email" style="flex:1;min-width:220px" required><button class="btn" type="submit">Grant access</button></form>
-${enrNav.box}<table><tr><th>Student</th><th>Source</th><th></th></tr>${enr.map((e) => `<tr><td>${esc(e.name)} <span class="muted small">${esc(e.email)}</span></td><td>${esc(e.source)}</td><td><form method="post" action="/admin/unenroll" data-confirm="Remove this student's access to the course? Their progress is kept.">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="hidden" name="user_id" value="${e.id}"><button class="btn bad sm" type="submit">Remove access</button></form></td></tr>`).join("") || '<tr><td colspan="3" class="muted">No students yet.</td></tr>'}</table>${enrNav.pages}`;
+${enrNav.box}<table><tr><th>Student</th><th>Source</th><th></th></tr>${enr.map((e) => `<tr><td>${esc(e.name)} <span class="muted small">${esc(e.email)}</span></td><td>${esc(e.source)}</td><td><form method="post" action="/admin/unenroll" data-confirm="Remove this student's access to the course? Their progress is kept.">${csrf(ctx.session)}<input type="hidden" name="course_id" value="${id}"><input type="hidden" name="user_id" value="${e.id}"><button class="btn bad sm" type="submit">Remove access</button></form></td></tr>`).join("") || '<tr><td colspan="3" class="muted">No students yet.</td></tr>'}</table>${enrNav.pages}` : `<p class="muted small">${enrTotal} learner${enrTotal === 1 ? "" : "s"} enrolled. Learner email lists and paid-course grants are admin-only.</p>`}`;
   }
   const body = wrap(`${subnav("/admin/courses", ctx.session.user.role)}<form method="post" action="/admin/courses/save" data-csrf="${esc(ctx.session.csrf)}">${csrf(ctx.session)}<input type="hidden" name="id" value="${esc(c.id)}"><div class="row sb"><h1 style="font-size:1.8rem">${id ? "Edit course" : "New course"}</h1><div class="row"><select name="status" aria-label="Status" style="width:auto"><option value="draft"${c.status === "draft" ? " selected" : ""}>Draft</option><option value="published"${c.status === "published" ? " selected" : ""}>Published</option></select><button class="btn" type="submit">Save</button>${id && c.status === "published" ? `<a class="btn sec" href="/courses/${esc(c.slug)}" target="_blank" rel="noopener">View</a>` : id ? `<a class="btn sec" href="/courses/${esc(c.slug)}" target="_blank" rel="noopener">Preview</a>` : ""}</div></div>
 <label for="title">Title</label><input id="title" type="text" name="title" value="${esc(c.title)}" maxlength="160" required>
 <div class="grid g2"><div><label for="slug">URL ending</label><input id="slug" type="text" name="slug" value="${esc(c.slug)}" pattern="[a-z0-9\\-]*" maxlength="80"></div><div><label for="level">Level</label><select id="level" name="level">${["Beginner", "Intermediate", "Advanced", "All levels"].map((l) => `<option${c.level === l ? " selected" : ""}>${l}</option>`).join("")}</select></div></div>
-<div class="grid g2"><div><label for="price">Price in naira (0 means free)</label><input id="price" type="number" name="price_ngn" min="0" max="10000000" value="${c.price_ngn}"></div><div><label for="cover">Cover image URL (optional)</label><input id="cover" type="text" name="cover" value="${esc(c.cover)}" placeholder="https://..."></div></div>
+<div class="grid g2"><div><label for="price">Price in naira (0 means free${admin ? "" : "; admin only"})</label><input id="price" type="number" name="price_ngn" min="0" max="10000000" value="${c.price_ngn}"${admin ? "" : " readonly"}></div><div><label for="cover">Cover image URL (optional)</label><input id="cover" type="text" name="cover" value="${esc(c.cover)}" placeholder="https://..."></div></div>
 <label for="summary">One-line summary</label><input id="summary" type="text" name="summary" value="${esc(c.summary)}" maxlength="300">
 <div class="split" style="margin-top:6px"><div><label for="md">Description (Markdown)</label><textarea id="md" name="description_md" class="md" style="min-height:240px">${esc(c.description_md)}</textarea></div><div><label>Preview</label><div class="preview prose" id="pv" style="min-height:240px"></div></div></div>
-<p style="margin-top:16px"><button class="btn" type="submit">Save</button></p></form>${id ? `<h2 style="margin:36px 0 6px">Cover image</h2>${c.cover ? `<img src="${esc(c.cover)}" alt="" style="width:320px;aspect-ratio:16/9;object-fit:cover;border-radius:0;border:1px solid #d8d3c8">` : `<p class="muted small">No cover yet. Catalogue cards show the course title instead.</p>`}${F.coverUpload(env, ctx, c)}${await F.courseFilesPanel(env, ctx, c)}` : ""}${curr}${id ? `<form method="post" action="/admin/courses/delete" data-confirm="Delete this course, its lessons and all progress permanently?" style="margin-top:40px">${csrf(ctx.session)}<input type="hidden" name="id" value="${id}"><button class="btn bad sm" type="submit">Delete course</button></form>` : ""}`);
+<p style="margin-top:16px"><button class="btn" type="submit">Save</button></p></form>${id ? `<h2 style="margin:36px 0 6px">Cover image</h2>${c.cover ? `<img src="${esc(c.cover)}" alt="" style="width:320px;aspect-ratio:16/9;object-fit:cover;border-radius:0;border:1px solid #d8d3c8">` : `<p class="muted small">No cover yet. Catalogue cards show the course title instead.</p>`}${F.coverUpload(env, ctx, c)}${await F.courseFilesPanel(env, ctx, c)}` : ""}${curr}${id && admin ? `<form method="post" action="/admin/courses/delete" data-confirm="Delete this course, its lessons and all progress permanently?" style="margin-top:40px">${csrf(ctx.session)}<input type="hidden" name="id" value="${id}"><button class="btn bad sm" type="submit">Delete course</button></form>` : ""}`);
   return render({ ...ctx, title: "Edit course | Academy", robots: "noindex", body, script: PREVIEW_JS });
 }
 
 async function courseSave(env, ctx, f) {
   const id = int(f.get("id")), title = String(f.get("title") || "").trim().slice(0, 160), here = id ? `/admin/courses/${id}` : "/admin/courses/new";
   if (!title) return back(here, "", "Add a title first.");
+  const admin = ctx.session.user.role === "admin";
   const cover = String(f.get("cover") || "").trim().slice(0, 500);
   if (cover && !/^https:\/\//.test(cover) && !/^\/files\/\d+\/[^\s"'<>]+$/.test(cover)) return back(here, "", "Cover image must start with https:// or be an uploaded file.");
   let slug = slugify(String(f.get("slug") || "") || title) || "course";
   for (let i = 2; await env.DB.prepare("SELECT 1 FROM courses WHERE slug = ? AND id != ?").bind(slug, id).first(); i++) slug = slugify(`${slug.replace(/-\d+$/, "")}-${i}`);
   const level = ["Beginner", "Intermediate", "Advanced", "All levels"].includes(f.get("level")) ? f.get("level") : "Beginner";
-  const price = Math.min(10000000, Math.max(0, int(f.get("price_ngn"))));
+  let price = Math.min(10000000, Math.max(0, int(f.get("price_ngn"))));
+  if (!admin) {
+    // Prevent instructors from zeroing out paid course prices to bypass paid-access controls.
+    if (id) {
+      const existing = await env.DB.prepare("SELECT price_ngn FROM courses WHERE id = ?").bind(id).first();
+      if (!existing) return notFound(ctx);
+      if (price !== existing.price_ngn) return back(here, "", "Only an admin can change a course price.");
+      price = existing.price_ngn;
+    } else if (price > 0) {
+      return back(here, "", "Only an admin can set a paid course price.");
+    }
+  }
   const status = f.get("status") === "published" ? "published" : "draft";
   const summary = String(f.get("summary") || "").trim().slice(0, 300), desc = String(f.get("description_md") || "").slice(0, 100000);
   if (id) {
-    await env.DB.prepare("UPDATE courses SET slug=?, title=?, summary=?, description_md=?, cover=?, level=?, price_ngn=?, status=?, updated_at=datetime('now') WHERE id=?").bind(slug, title, summary, desc, cover, level, price, status, id).run();
+    if (admin) {
+      await env.DB.prepare("UPDATE courses SET slug=?, title=?, summary=?, description_md=?, cover=?, level=?, price_ngn=?, status=?, updated_at=datetime('now') WHERE id=?").bind(slug, title, summary, desc, cover, level, price, status, id).run();
+    } else {
+      await env.DB.prepare("UPDATE courses SET slug=?, title=?, summary=?, description_md=?, cover=?, level=?, status=?, updated_at=datetime('now') WHERE id=?").bind(slug, title, summary, desc, cover, level, status, id).run();
+    }
     await audit(env, ctx.session.user.id, "course_saved", `${title} (${status})`);
     return back(here, "Saved.");
   }
@@ -127,14 +151,42 @@ async function lessonEditor(env, ctx, id) {
   const l = await env.DB.prepare("SELECT l.*, c.title AS course_title, c.slug AS course_slug FROM lessons l JOIN courses c ON c.id = l.course_id WHERE l.id = ?").bind(id).first();
   if (!l) return null;
   const { results: mods } = await env.DB.prepare("SELECT id, title FROM modules WHERE course_id = ? ORDER BY position, id").bind(l.course_id).all();
+  const canDel = ctx.session.user.role === "admin" || !(await courseLockedForInstructor(env, l.course_id));
   const body = wrap(`${subnav("/admin/courses", ctx.session.user.role)}<p class="small"><a href="/admin/courses/${l.course_id}">&larr; ${esc(l.course_title)}</a></p><form method="post" action="/admin/lessons/save" data-csrf="${esc(ctx.session.csrf)}">${csrf(ctx.session)}<input type="hidden" name="id" value="${l.id}"><div class="row sb"><h1 style="font-size:1.7rem">Edit lesson</h1><div class="row"><a class="btn sec" href="/learn/${esc(l.course_slug)}/${l.id}" target="_blank" rel="noopener">Preview</a><button class="btn" type="submit">Save</button></div></div>
 <label for="title">Title</label><input id="title" type="text" name="title" value="${esc(l.title)}" maxlength="160" required>
 <div class="grid g3" style="gap:14px"><div><label for="mod">Module</label><select id="mod" name="module_id">${mods.map((m) => `<option value="${m.id}"${m.id === l.module_id ? " selected" : ""}>${esc(m.title)}</option>`).join("")}</select></div><div><label for="pos">Order in module</label><input id="pos" type="number" name="position" value="${l.position}"></div><div><label for="dur">Minutes</label><input id="dur" type="number" name="duration_min" min="0" max="600" value="${l.duration_min}"></div></div>
 <label for="video">Video link (YouTube, Vimeo, Cloudflare Stream, or a direct .mp4 link)</label><input id="video" type="text" name="video_url" value="${esc(l.video_url)}" placeholder="https://www.youtube.com/watch?v=..."><label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" name="free_preview" value="1"${l.free_preview ? " checked" : ""} style="width:auto"> Free preview: anyone can open this lesson without enrolling</label>
 <div class="split" style="margin-top:6px"><div><div class="row sb" style="margin:16px 0 5px"><label for="md" style="margin:0">Lesson text (Markdown)</label><div class="row">${F.imageButton(env, ctx, l)}</div></div><textarea id="md" name="body_md" class="md">${esc(l.body_md)}</textarea></div><div><label>Preview</label><div class="preview prose" id="pv"></div></div></div><p style="margin-top:16px"><button class="btn" type="submit">Save</button></p></form>
 ${await F.lessonFilesPanel(env, ctx, l)}
-<form method="post" action="/admin/lessons/delete" data-confirm="Delete this lesson?" style="margin-top:32px">${csrf(ctx.session)}<input type="hidden" name="id" value="${l.id}"><input type="hidden" name="course_id" value="${l.course_id}"><button class="btn bad sm" type="submit">Delete lesson</button></form>`);
+${canDel ? `<form method="post" action="/admin/lessons/delete" data-confirm="Delete this lesson?" style="margin-top:32px">${csrf(ctx.session)}<input type="hidden" name="id" value="${l.id}"><input type="hidden" name="course_id" value="${l.course_id}"><button class="btn bad sm" type="submit">Delete lesson</button></form>` : ""}`);
   return render({ ...ctx, title: "Edit lesson | Academy", robots: "noindex", body, script: PREVIEW_JS + F.IMAGE_INSERT_JS });
+}
+
+// ---------- people who signed up but never joined a course ----------
+// One press enrols everyone. Their welcome emails go out a few a day (N.welcomePass) to stay inside the provider's
+// daily limit: the first group straight away, the rest from the morning cron.
+// The CAST matters: D1 binds numbers as floats, which would build "enrolled:7:1.0".
+// Anyone who was in the starter course before and was removed (their welcome is in email_log) is left alone.
+const NO_COURSE = `u.role = 'student' AND NOT EXISTS (SELECT 1 FROM enrollments e WHERE e.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM email_log x WHERE x.dedupe = 'enrolled:' || u.id || ':' || CAST(?1 AS INTEGER))`;
+const starterCourse = (env) => env.DB.prepare("SELECT id, slug, title FROM courses WHERE slug = ? AND status = 'published' AND price_ngn = 0").bind(N.plan(env).slug).first();
+
+async function noCoursePanel(env, ctx) {
+  const c = await starterCourse(env);
+  const n = c ? (await env.DB.prepare(`SELECT COUNT(*) AS n FROM users u WHERE ${NO_COURSE}`).bind(c.id).first()).n : 0;
+  if (!n) return "";
+  const later = n > N.WELCOMES_PER_RUN ? ` The first ${N.WELCOMES_PER_RUN} get their welcome email now, and the rest get theirs ${N.WELCOMES_PER_RUN} a day at 8:00 Lagos time, to stay within the daily email limit.` : " Each gets a welcome email.";
+  return `<div class="card" style="margin-bottom:18px"><h2 style="font-size:1.2rem">${n} ${n === 1 ? "learner has" : "learners have"} no course</h2><p class="muted small" style="margin:6px 0 12px">They created an account but never joined a course. This enrols all of them in ${esc(c.title)} at once.${later} Anyone who turned emails off is enrolled without one.</p><form method="post" action="/admin/enroll-no-course" data-confirm="Enrol ${n} in ${esc(c.title)} now?">${csrf(ctx.session)}<button class="btn sm" type="submit">Enrol all ${n} now</button></form></div>`;
+}
+
+async function enrollNoCourse(env, ctx) {
+  const c = await starterCourse(env);
+  if (!c) return back("/admin/students", "", "The free starter course is not open, so no one was enrolled.");
+  const ins = await env.DB.prepare(`INSERT INTO enrollments (user_id, course_id, source) SELECT u.id, CAST(?1 AS INTEGER), 'granted' FROM users u WHERE ${NO_COURSE} ON CONFLICT(user_id, course_id) DO NOTHING`).bind(c.id).run();
+  const enrolled = ins.meta?.changes || 0;
+  await audit(env, ctx.session.user.id, "no_course_enrolled", `${enrolled} -> course ${c.id}`);
+  const r = enrolled ? await N.welcomePass(env) : { sent: 0, left: 0 };
+  return back("/admin/students", `Enrolled ${enrolled} in ${c.title}. Welcome emails sent now: ${r.sent}.${r.left ? ` Still to send: ${r.left}, ${N.WELCOMES_PER_RUN} a day at 8:00 Lagos time.` : ""}`);
 }
 
 async function studentsPage(env, ctx, url) {
@@ -143,11 +195,51 @@ async function studentsPage(env, ctx, url) {
   const total = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM users u ${where}`).bind(...bind).first()).n;
   const { results } = await env.DB.prepare(`SELECT u.id, u.email, u.name, u.role, u.phone, u.created_at, (SELECT COUNT(*) FROM enrollments e WHERE e.user_id=u.id) AS courses, (SELECT COUNT(*) FROM progress p WHERE p.user_id=u.id) AS done FROM users u ${where} ORDER BY u.id DESC LIMIT ${pa.per} OFFSET ${pa.offset}`).bind(...bind).all();
   const admin = ctx.session.user.role === "admin";
-  return render({ ...ctx, title: "Students | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path, ctx.session.user.role)}<h1 style="font-size:2rem;margin-bottom:6px">People</h1><p class="muted" style="margin-bottom:16px">Forgot-password help: create a reset link and send it to the person. It works once for 24 hours.</p>${searchBox("/admin/students", pa.q, "Search name or email")}<table><tr><th>Name</th><th>Role</th><th>Courses</th><th>Lessons done</th><th>Joined</th>${admin ? "<th></th>" : ""}</tr>${results.map((u) => `<tr><td>${esc(u.name)}<div class="small muted">${esc(u.email)}</div>${u.phone ? `<div class="small muted mono">WhatsApp ${esc(u.phone)}</div>` : ""}</td><td>${esc(u.role)}</td><td>${u.courses}</td><td>${u.done}</td><td class="small">${esc(u.created_at.slice(0, 10))}</td>${admin ? `<td><form method="post" action="/admin/reset-link">${csrf(ctx.session)}<input type="hidden" name="id" value="${u.id}"><button class="btn sec sm" type="submit">Reset link</button></form></td>` : ""}</tr>`).join("") || '<tr><td colspan="6" class="muted">No one yet.</td></tr>'}</table>${pager("/admin/students", pa, total)}`) });
+  return render({ ...ctx, title: "Students | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path, ctx.session.user.role)}<h1 style="font-size:2rem;margin-bottom:6px">People</h1><p class="muted" style="margin-bottom:16px">Forgot-password help: create a reset link and send it to the person. It works once for 24 hours.</p>${admin ? await noCoursePanel(env, ctx) : ""}${searchBox("/admin/students", pa.q, "Search name or email")}<table><tr><th>Name</th><th>Role</th><th>Courses</th><th>Lessons done</th><th>Joined</th>${admin ? "<th></th>" : ""}</tr>${results.map((u) => `<tr><td>${esc(u.name)}<div class="small muted">${esc(u.email)}</div>${u.phone ? `<div class="small muted mono">WhatsApp ${esc(u.phone)}</div>` : ""}</td><td>${esc(u.role)}</td><td>${u.courses}</td><td>${u.done}</td><td class="small">${esc(u.created_at.slice(0, 10))}</td>${admin ? `<td><form method="post" action="/admin/reset-link">${csrf(ctx.session)}<input type="hidden" name="id" value="${u.id}"><button class="btn sec sm" type="submit">Reset link</button></form></td>` : ""}</tr>`).join("") || '<tr><td colspan="6" class="muted">No one yet.</td></tr>'}</table>${pager("/admin/students", pa, total)}`) });
 }
 
 async function teamPage(env, ctx, url, link = "") {
   return render({ ...ctx, title: "Team | Academy", robots: "noindex", body: wrap(`${subnav(ctx.path, ctx.session.user.role)}<h1 style="font-size:2rem;margin-bottom:6px">Team</h1><p class="muted">Instructors can create and edit courses. Admins can also create invites and reset links.</p>${link ? `<div class="flash ok" style="word-break:break-all;margin-top:14px">One-time link (works once, 24 hours):<br><b class="mono">${esc(link)}</b></div>` : ""}<form method="post" action="/admin/invite" class="card row" style="margin-top:16px">${csrf(ctx.session)}<select name="role" aria-label="Role" style="width:auto"><option value="instructor">Instructor</option><option value="admin">Admin</option></select><button class="btn" type="submit">Create invite link</button></form>`) });
+}
+
+// Optional Cloudflare Access defense-in-depth for /admin/*: active automatically once CF_ACCESS_AUD and CF_ACCESS_TEAM are set.
+// Keys are refreshed hourly. If Cloudflare's key endpoint fails, the last good keys keep working for up to a day so staff
+// are not locked out; after that access is refused until the endpoint answers.
+const JWKS_FRESH_MS = 3600e3, JWKS_MAX_MS = 24 * 3600e3, JWKS_RETRY_MS = 60e3;
+let jwksCache = { at: 0, tried: 0, keys: [] };
+const b64uToBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "==".slice((2 - s.length * 3) & 3)), (c) => c.charCodeAt(0));
+export const accessDenied = () => new Response("Access denied", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "x-frame-options": "DENY" } });
+export async function cfAccessOk(request, env) {
+  if (!env.CF_ACCESS_AUD || !env.CF_ACCESS_TEAM) return true;
+  const jwt = request.headers.get("cf-access-jwt-assertion") || "";
+  const parts = jwt.split(".");
+  if (parts.length !== 3) return false;
+  try {
+    const hdr = JSON.parse(new TextDecoder().decode(b64uToBytes(parts[0])));
+    const pay = JSON.parse(new TextDecoder().decode(b64uToBytes(parts[1])));
+    const aud = Array.isArray(pay.aud) ? pay.aud : [pay.aud];
+    const iss = `https://${env.CF_ACCESS_TEAM}.cloudflareaccess.com`;
+    if (!aud.includes(env.CF_ACCESS_AUD) || pay.iss !== iss || !pay.exp || pay.exp < Math.floor(Date.now() / 1000)) return false;
+    const now = Date.now();
+    const fetchKeys = async () => {
+      jwksCache.tried = now;
+      try {
+        const r = await fetch(`${iss}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(5000) });
+        const keys = r.ok ? (await r.json()).keys : null;
+        if (Array.isArray(keys) && keys.length) jwksCache = { at: now, tried: now, keys };
+        else console.error("access keys not refreshed", r.status);
+      } catch (e) { console.error("access keys not refreshed", e?.message); }
+    };
+    const usable = () => jwksCache.keys.length > 0 && now - jwksCache.at <= JWKS_MAX_MS;
+    // With usable keys in hand, a failing endpoint is retried at most once a minute, not on every page.
+    if (!usable() || (now - jwksCache.at > JWKS_FRESH_MS && now - jwksCache.tried > JWKS_RETRY_MS)) await fetchKeys();
+    if (!usable()) return false;
+    let jwk = jwksCache.keys.find((k) => k.kid === hdr.kid);
+    if (!jwk && now - jwksCache.tried > JWKS_RETRY_MS) { await fetchKeys(); jwk = jwksCache.keys.find((k) => k.kid === hdr.kid); }
+    if (!jwk) return false;
+    const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+    return await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64uToBytes(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+  } catch { return false; }
 }
 
 // Instructors build and teach courses. Anything that deletes in bulk, touches money, or exports personal data
@@ -155,10 +247,16 @@ async function teamPage(env, ctx, url, link = "") {
 const ADMIN_ONLY_POST = new Set(["/admin/courses/delete", "/admin/events/delete", "/admin/funnel/guide", "/admin/unenroll", "/admin/ai/pause"]);
 const ADMIN_ONLY_GET = [/^\/admin\/students$/, /^\/admin\/orders$/, /^\/admin\/workshop(\.csv)?$/, /^\/admin\/ai$/, /\.csv$/];
 
+async function courseLockedForInstructor(env, courseId) {
+  const r = await env.DB.prepare("SELECT c.status, (SELECT COUNT(*) FROM enrollments e WHERE e.course_id = c.id) AS enr, (SELECT COUNT(*) FROM certificates ce WHERE ce.course_id = c.id) AS certs FROM courses c WHERE c.id = ?").bind(courseId).first();
+  return !r || r.status === "published" || r.enr > 0 || r.certs > 0;
+}
+
 export async function handleAdmin(request, env, ctx, url, path, f) {
   const role = ctx.session.user.role;
   if (role !== "admin" && role !== "instructor") return notFound(ctx);
-  try { ctx.adminInfo = { reviews: (await env.DB.prepare("SELECT COUNT(*) AS n FROM submissions WHERE status = 'submitted'").first())?.n || 0 }; } catch { ctx.adminInfo = {}; }
+  if (!(await cfAccessOk(request, env))) return accessDenied();
+  try { ctx.adminInfo = { reviews: (await env.DB.prepare("SELECT COUNT(*) AS n FROM submissions WHERE status = 'submitted'").first())?.n || 0, feedback: await FB.waitingCount(env) }; } catch { ctx.adminInfo = {}; }
   const m = request.method;
   const nav = (p) => subnav(p, role);
   if (role !== "admin" && (m === "POST" ? ADMIN_ONLY_POST.has(path) : ADMIN_ONLY_GET.some((re) => re.test(path)))) return notFound(ctx);
@@ -177,7 +275,14 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
       else { const mx = await env.DB.prepare("SELECT COALESCE(MAX(position),0)+1 AS p FROM modules WHERE course_id = ?").bind(cid).first(); await env.DB.prepare("INSERT INTO modules (course_id, title, position) VALUES (?,?,?)").bind(cid, title, mx.p).run(); }
       return back(`/admin/courses/${cid}`, "Module saved.");
     }
-    if (path === "/admin/modules/delete") { const cid = int(f.get("course_id")); if (await env.DB.prepare("SELECT 1 FROM modules WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).first()) await F.purgeFiles(env, "module", int(f.get("id"))); await env.DB.prepare("DELETE FROM modules WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).run(); return back(`/admin/courses/${cid}`, "Module deleted."); }
+    if (path === "/admin/modules/delete") {
+      const cid = int(f.get("course_id"));
+      if (role !== "admin" && (await courseLockedForInstructor(env, cid))) return back(`/admin/courses/${cid}`, "", "Only an admin can delete modules from a published or enrolled course.");
+      if (await env.DB.prepare("SELECT 1 FROM modules WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).first()) await F.purgeFiles(env, "module", int(f.get("id")));
+      await env.DB.prepare("DELETE FROM modules WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).run();
+      await audit(env, ctx.session.user.id, "module_deleted", `course ${cid} module ${int(f.get("id"))}`);
+      return back(`/admin/courses/${cid}`, "Module deleted.");
+    }
     if (path === "/admin/lessons/new") {
       const cid = int(f.get("course_id")), mid = int(f.get("module_id")), title = String(f.get("title") || "").trim().slice(0, 160);
       const ok = await env.DB.prepare("SELECT 1 FROM modules WHERE id = ? AND course_id = ?").bind(mid, cid).first();
@@ -197,18 +302,28 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
       await env.DB.prepare("UPDATE lessons SET title=?, module_id=?, position=?, duration_min=?, video_url=?, body_md=?, free_preview=?, updated_at=datetime('now') WHERE id=?").bind(title, int(f.get("module_id")), int(f.get("position")), Math.min(600, Math.max(0, int(f.get("duration_min")))), video, String(f.get("body_md") || "").slice(0, 100000), f.get("free_preview") ? 1 : 0, id).run();
       return back(`/admin/lessons/${id}`, "Saved.");
     }
-    if (path === "/admin/lessons/delete") { const cid = int(f.get("course_id")); if (await env.DB.prepare("SELECT 1 FROM lessons WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).first()) await F.purgeFiles(env, "lesson", int(f.get("id"))); await env.DB.prepare("DELETE FROM lessons WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).run(); return back(`/admin/courses/${cid}`, "Lesson deleted."); }
+    if (path === "/admin/lessons/delete") {
+      const cid = int(f.get("course_id"));
+      if (role !== "admin" && (await courseLockedForInstructor(env, cid))) return back(`/admin/courses/${cid}`, "", "Only an admin can delete lessons from a published or enrolled course.");
+      if (await env.DB.prepare("SELECT 1 FROM lessons WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).first()) await F.purgeFiles(env, "lesson", int(f.get("id")));
+      await env.DB.prepare("DELETE FROM lessons WHERE id = ? AND course_id = ?").bind(int(f.get("id")), cid).run();
+      await audit(env, ctx.session.user.id, "lesson_deleted", `course ${cid} lesson ${int(f.get("id"))}`);
+      return back(`/admin/courses/${cid}`, "Lesson deleted.");
+    }
     if (path === "/admin/enroll") {
       const cid = int(f.get("course_id")), email = String(f.get("email") || "").trim().toLowerCase();
       const u = await env.DB.prepare("SELECT id, email, name FROM users WHERE email = ?").bind(email).first();
       if (!u) return back(`/admin/courses/${cid}`, "", "No account with that email. Ask them to sign up first.");
       if (role !== "admin" && (await env.DB.prepare("SELECT 1 FROM courses WHERE id = ? AND price_ngn > 0").bind(cid).first())) return back(`/admin/courses/${cid}`, "", "Only an admin can give free access to a paid course.");
       const ins = await env.DB.prepare("INSERT INTO enrollments (user_id, course_id, source) VALUES (?,?,'granted') ON CONFLICT(user_id, course_id) DO NOTHING").bind(u.id, cid).run();
+      // Granting access to someone who paid makes it the admin's grant, so a later refund does not take it away.
+      if (!ins.meta?.changes && role === "admin") await env.DB.prepare("UPDATE enrollments SET source = 'granted' WHERE user_id = ? AND course_id = ? AND source = 'paid'").bind(u.id, cid).run();
       const c = await env.DB.prepare("SELECT title, slug, status FROM courses WHERE id = ?").bind(cid).first();
       if (ins.meta?.changes && c && c.status === "published") { const p = N.isPlanCourse(env, c.slug) ? N.sendPlanWelcome(env, u, { id: cid, title: c.title, slug: c.slug }) : sendTemplate(env, "enrolled", u, { course: c.title, link: `${siteUrl(env)}/courses/${c.slug}` }, { dedupe: `enrolled:${u.id}:${cid}` }); if (ctx.wait) ctx.wait(p); else await p; }
       await audit(env, ctx.session.user.id, "access_granted", `${email} -> course ${cid}`);
       return back(`/admin/courses/${cid}`, "Access granted.");
     }
+    if (path === "/admin/enroll-no-course") return role === "admin" ? enrollNoCourse(env, ctx) : notFound(ctx);
     if (path === "/admin/unenroll") {
       const cid = int(f.get("course_id")), uid = int(f.get("user_id"));
       await env.DB.prepare("DELETE FROM enrollments WHERE user_id = ? AND course_id = ?").bind(uid, cid).run();
@@ -225,6 +340,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
     if (path === "/admin/ai/pause") return T.adminPause(env, ctx, f);
     if (path === "/admin/badges/award") return BG.adminBadgeAward(env, ctx, f);
     if (role !== "admin") return notFound(ctx);
+    if (path === "/admin/feedback/save") return FB.adminFeedbackSave(env, ctx, f);
     if (path === "/admin/emails/save") return E.emailSave(env, ctx, f);
     if (path === "/admin/badges/save") return BG.adminBadgeSave(env, ctx, f);
     if (path === "/admin/emails/announce") return E.announce(env, ctx, f);
@@ -265,6 +381,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
   if (path === "/admin/workshop.csv") return workshopCsv(env);
   if (path === "/admin/orders") return adminOrders(env, ctx, subnav(ctx.path, ctx.session.user.role), url);
   if (path === "/admin/team") return role === "admin" ? teamPage(env, ctx, url) : notFound(ctx);
+  if (path === "/admin/feedback") return role === "admin" ? FB.adminFeedback(env, ctx, url) : notFound(ctx);
   if (path === "/admin/badges") return BG.adminBadges(env, ctx, nav, url);
   if (path === "/admin/emails") return role === "admin" ? E.emailsPage(env, ctx, nav) : notFound(ctx);
   if ((mm = path.match(/^\/admin\/emails\/([a-z0-9_]+)$/))) return role === "admin" ? (await E.emailEditor(env, ctx, nav, mm[1])) || notFound(ctx) : notFound(ctx);
