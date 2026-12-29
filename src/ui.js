@@ -15,12 +15,12 @@ export function csp(n, formHosts = "") {
 
 export const csrf = (s) => `<input type="hidden" name="_csrf" value="${esc(s.csrf)}">`;
 
-export function render({ title, body, session, n, path = "", desc = "Courses, mentorship, events and corporate training in digital technology from Zionstand Academy.", script = "", status = 200, flash = null, robots = "", formHosts = "", extraCss = "", og = null, bodyClass = "", adminInfo = null }) {
+export function render({ title, body, session, n, path = "", desc = "Courses, mentorship, events and corporate training in digital technology from Zionstand Academy.", script = "", status = 200, flash = null, robots = "", formHosts = "", extraCss = "", og = null, bodyClass = "", adminInfo = null, headers = {} }) {
   const staff = session && (session.user.role === "admin" || session.user.role === "instructor");
-  if (staff && path.startsWith("/admin")) return adminShell({ title, body, session, n, script, status, flash, path, adminInfo, extraCss, formHosts });
+  if (staff && path.startsWith("/admin")) return adminShell({ title, body, session, n, script, status, flash, path, adminInfo, extraCss, formHosts, headers });
   const f = flash ? `<div class="wrap flash-wrap"><div class="flash ${flash.type === "ok" ? "ok" : "err"}" role="status">${esc(flash.text)}</div></div>` : "";
   const html = `<!doctype html><html lang="en" class="no-js"><head>${head({ title, desc, robots, og, n, extraCss })}</head><body${bodyClass ? ` class="${esc(bodyClass)}"` : ""}>${header({ session, path, csrfField: session ? csrf(session) : "" })}<main id="main">${f}${body}</main>${footer()}<script nonce="${n}">${CONFIRM_JS}${script}</script></body></html>`;
-  return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts) });
+  return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts), ...headers });
 }
 
 // Convert a pasted video link into a safe embed. Only YouTube, Vimeo, Cloudflare Stream and direct video files.
@@ -95,7 +95,7 @@ const ADMIN_CSS = `body{background:var(--paper)}.ad{display:flex;min-height:100v
 @media(max-width:900px){.ad{flex-direction:column}.ad-side{position:static;height:auto;flex-basis:auto;flex-direction:row;flex-wrap:nowrap;overflow-x:auto;gap:4px;padding:10px}.ad-grp{flex-direction:row}.ad-grp h2,.ad-foot,.ad-brand small{display:none}.ad-side a.it{white-space:nowrap}.ad-brand{padding-right:12px}}
 @media print{.ad-side{display:none}}`;
 
-function adminShell({ title, body, session, n, script, status, flash, path, adminInfo, extraCss, formHosts }) {
+function adminShell({ title, body, session, n, script, status, flash, path, adminInfo, extraCss, formHosts, headers = {} }) {
   const f = flash ? `<div class="flash ${flash.type === "ok" ? "ok" : "err"}" role="status">${esc(flash.text)}</div>` : "";
   const isAdmin = session.user.role === "admin";
   const on = (h) => (h === "/admin/" ? path === "/admin" || path === "/admin/" : path === h || path.startsWith(h + "/") || path.startsWith(h + "."));
@@ -109,5 +109,5 @@ function adminShell({ title, body, session, n, script, status, flash, path, admi
   const initial = esc((session.user.name || session.user.email || "?").trim().charAt(0).toUpperCase());
   const side = `<nav class="ad-side" aria-label="Admin"><a class="ad-brand" href="/admin/">${MARK_SVG(20)}<span>Zionstand<small>Academy admin</small></span></a>${groups}<div class="ad-foot"><a class="it" href="/" target="_blank" rel="noopener">${svg("eye")}View academy</a><div class="ad-me"><i>${initial}</i><span>${esc(session.user.name || session.user.email)}<br><span class="muted">${esc(session.user.role)}</span></span></div><form method="post" action="/logout">${csrf(session)}<button type="submit">${svg("out")}Log out</button></form></div></nav>`;
   const html = `<!doctype html><html lang="en" class="no-js"><head>${head({ title, desc: "Zionstand Academy admin", robots: "noindex", og: null, n, extraCss: ADMIN_CSS + extraCss })}</head><body class="admin"><div class="ad">${side}<main class="ad-main" id="main">${f ? `<div class="ad-flash">${f}</div>` : ""}${body}</main></div><script nonce="${n}">${CONFIRM_JS}${script}</script></body></html>`;
-  return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts) });
+  return htmlResponse(html, status, { "content-security-policy": csp(n, formHosts), ...headers });
 }

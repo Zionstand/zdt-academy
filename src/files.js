@@ -26,8 +26,17 @@ export const fileUrl = (f) => `/files/${f.id}/${urlName(f.name)}`;
 export const humanSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : b >= 1024 ? Math.round(b / 1024) + " KB" : b + " B");
 const label = (f) => esc(f.title || f.name);
 const typeTag = (f) => (ext(f.name) || "file").toUpperCase();
-// Only same-site paths: "/admin/..." yes, "//evil.example" or "https://..." no.
-const safeBack = (v) => { const b = String(v || ""); return /^\/(?![\/\\])[^\s]*$/.test(b) ? b : "/admin/courses"; };
+// Only same-site paths (re-checked after URL normalization), with flash query params stripped.
+const safeBack = (v) => {
+  const b = String(v || "");
+  if (!/^\/(?![/\\])[^\s]*$/.test(b)) return "/admin/courses";
+  try {
+    const u = new URL(b, "https://x.invalid");
+    if (u.origin !== "https://x.invalid" || !/^\/(?![/\\])/.test(u.pathname)) return "/admin/courses";
+    u.searchParams.delete("ok"); u.searchParams.delete("err");
+    return u.pathname + u.search + u.hash;
+  } catch { return "/admin/courses"; }
+};
 // First bytes of each allowed image and PDF, so a renamed file of another type is refused.
 // Text types (csv, txt, md) have no signature and are served as plain text with nosniff.
 const ZIP = [[0x50, 0x4b, 0x03, 0x04], [0x50, 0x4b, 0x05, 0x06]], OLE = [[0xd0, 0xcf, 0x11, 0xe0]];
@@ -85,18 +94,20 @@ export async function serveFile(env, ctx, id, request = null) {
   if (!obj) return new Response("Not found", { status: 404 });
   if (f.kind === "download" && !staff) ctx.wait(env.DB.prepare("UPDATE files SET downloads = downloads + 1 WHERE id = ?").bind(f.id).run().catch(() => {}));
   const pdf = f.content_type === "application/pdf", audio = f.content_type.startsWith("audio/");
-  const inline = f.kind !== "download" || pdf || audio || f.content_type.startsWith("image/");
+  // Serve downloadable PDFs as attachments rather than inline on the primary session origin, preserving origin isolation.
+  const inline = f.kind !== "download" || audio || f.content_type.startsWith("image/");
   const h = new Headers({
     "content-type": f.content_type,
     "content-length": String(range ? range.length : size || obj.size),
     "accept-ranges": "bytes",
     "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${urlName(f.name)}`,
     "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
     "cache-control": open ? "public, max-age=31536000, immutable" : "private, no-store",
   });
-  // A CSP sandbox stops Chrome and Edge from opening their built-in PDF viewer, so PDFs (checked by their first bytes
-  // at upload) go without it. Everything else keeps the locked-down policy.
-  if (!pdf) h.set("content-security-policy", "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox");
+  // PDFs download as attachments with strict framing lock (no CSP sandbox, which breaks Chrome/Edge PDF viewers when opened);
+  // everything else keeps the locked-down sandbox policy.
+  h.set("content-security-policy", pdf ? "default-src 'none'; frame-ancestors 'none'" : "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'");
   if (range) h.set("content-range", `bytes ${range.offset}-${range.offset + range.length - 1}/${size}`);
   return new Response(request && request.method === "HEAD" ? null : obj.body, { status: range ? 206 : 200, headers: h });
 }
