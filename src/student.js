@@ -6,6 +6,7 @@ import { render, csrf, videoEmbed, ngn, nonce } from "./ui.js";
 import { payCta, payFormHosts, payEnabled, checkout } from "./pay.js";
 import { certificateFor } from "./learning.js";
 import { linkedinButtons } from "./linkedin.js";
+import { courseComments } from "./feedback.js";
 import { sendTemplate, siteUrl, later, mailMode } from "./mail.js";
 import { isPlanCourse, sendPlanWelcome, afterLessonDone, guideEarned } from "./nudges.js";
 import { checkBadges, badgeNote, dashboardShelf } from "./badges.js";
@@ -78,7 +79,7 @@ export async function coursePage(env, ctx, slug) {
   }).join("");
   const pct = all.length ? Math.round((done.size / all.length) * 100) : 0;
   const cert = has && ctx.session ? await certificateFor(env, ctx.session.user, c) : null;
-  if (cert) cta = `<a class="btn block" href="/certificates/${esc(cert.code)}">View your certificate</a><div class="rail-li">${linkedinButtons(env, { ...cert, course_title: c.title }, { compact: true })}</div>${isPlanCourse(env, c.slug) && guideEarned(env, cert.issued_at) ? '<p class="rail-x"><a href="/rewards/starter-guide"><b>Download your free AI Starter Guide</b></a></p>' : ""}<p class="rail-x"><a href="/learn/${esc(c.slug)}/${(all[0] || {}).id}">Review the lessons</a></p>`;
+  if (cert) cta = `<a class="btn block" href="/certificates/${esc(cert.code)}">${cert.needs_rating ? "Get" : "View"} your certificate</a>${cert.needs_rating ? "" : `<div class="rail-li">${linkedinButtons(env, { ...cert, course_title: c.title }, { compact: true })}</div>`}${isPlanCourse(env, c.slug) && guideEarned(env, cert.issued_at) ? '<p class="rail-x"><a href="/rewards/starter-guide"><b>Download your free AI Starter Guide</b></a></p>' : ""}<p class="rail-x"><a href="/learn/${esc(c.slug)}/${(all[0] || {}).id}">Review the lessons</a></p>`;
   const freeUntil = c.slug === LAUNCH.freeCourse && !(c.price_ngn > 0) && daysLeft(LAUNCH.freeUntil) >= 0;
   const paid = c.price_ngn > 0;
   const trust = [...(paid ? (payEnabled(env) ? ["Secure checkout by Paystack", "Card, bank transfer or USSD"] : ["Enrolment confirmed by our team"]) : ["No payment details needed"]), "Certificate with public verification", "Works on your phone, text and video"];
@@ -86,7 +87,7 @@ export async function coursePage(env, ctx, slug) {
   const body = `<section class="ch ch--void cd-hero"><div class="stage-grid" aria-hidden="true"></div><div class="wrap cd-hero-in"><div class="cd-copy"><p class="micro crumbs"><a href="/courses">Catalogue</a><span>/</span>${t ? `<a href="/courses#track-${t.id}">${trackCode(t.id)} ${esc(t.title)}</a>` : "<span>Course</span>"}${c.status !== "published" ? `<span class="tag tag--draft">Draft, staff only</span>` : ""}</p><h1 class="t-display">${esc(c.title)}</h1><p class="lead">${esc(c.summary)}</p>${freeUntil ? `<p class="micro note">Free until ${esc(LAUNCH.freeUntilLabel)}</p>` : ""}</div><div class="cd-cover" data-reveal>${coverArt(c)}</div></div>
 <div class="wrap"><dl class="tele-strip">${tele.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></div></section>
 <div class="ch ch--paper cd"><div class="wrap cd-grid"><div class="cd-main">${c.description_md ? `<section aria-labelledby="about-h"><p class="micro cd-k">About this course</p><h2 id="about-h" class="vh">About this course</h2><div class="prose">${renderMarkdown(c.description_md)}</div></section>` : ""}
-<section class="cd-syll" aria-labelledby="curr-h"><header class="cd-syll-h"><p class="micro cd-k">Curriculum</p><h2 id="curr-h">The syllabus</h2><p class="micro">${curr.length} module${curr.length === 1 ? "" : "s"} &middot; ${all.length} lesson${all.length === 1 ? "" : "s"}${mins ? ` &middot; ${mins} min` : ""}</p></header>${syll ? `<ol class="mods">${syll}</ol>` : '<p class="muted">Lessons are being added.</p>'}</section>${await courseResources(env, c.id, has)}</div>
+<section class="cd-syll" aria-labelledby="curr-h"><header class="cd-syll-h"><p class="micro cd-k">Curriculum</p><h2 id="curr-h">The syllabus</h2><p class="micro">${curr.length} module${curr.length === 1 ? "" : "s"} &middot; ${all.length} lesson${all.length === 1 ? "" : "s"}${mins ? ` &middot; ${mins} min` : ""}</p></header>${syll ? `<ol class="mods">${syll}</ol>` : '<p class="muted">Lessons are being added.</p>'}</section>${await courseResources(env, c.id, has)}${await courseComments(env, c.id)}</div>
 <aside class="rail" aria-label="Enrolment"><div class="rail-in">${has && all.length ? `<div class="rail-prog"><p class="micro">Your progress <b>${pct}%</b></p><div class="bar"><i style="width:${pct}%"></i></div></div>` : !paid ? `<p class="rail-price">Free</p>` : ""}${cta}<ul class="trust">${trust.map((x) => `<li>${CHECK}<span>${x}</span></li>`).join("")}</ul>${paid ? `<p class="rail-legal">Before you pay, read our <a href="/refunds">refund policy</a> and <a href="/terms">terms</a>.</p>` : ""}</div></aside></div></div>`;
   return render({ ...ctx, bodyClass: "pg-course", title: `${c.title} | Zionstand Academy`, desc: c.summary, body, robots: c.status === "published" ? "" : "noindex", formHosts: payFormHosts(env) });
 }

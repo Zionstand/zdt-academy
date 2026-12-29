@@ -63,7 +63,7 @@ export const TEMPLATES = {
     label: "Course completed", when: "When a learner completes a course and their certificate is issued.", kind: "account",
     subject: "Congratulations, you completed {{course}}",
     cta: "View your certificate",
-    body: "Hi {{first_name}},\n\nYou have completed **{{course}}**. Well done.\n\nYour certificate number is **{{code}}**. Anyone can check it at the link below. On that page, press **Add to LinkedIn profile** to put it on your LinkedIn in one click, or print it for your CV.",
+    body: "Hi {{first_name}},\n\nYou have completed **{{course}}**. Well done.\n\nYour certificate number is **{{code}}**. Anyone can check it at the link below. Log in and answer two quick questions about the course to open it, then press **Add to LinkedIn profile** to put it on your LinkedIn in one click, or print it for your CV.",
     vars: ["first_name", "name", "course", "code", "link"],
   },
   password_reset: {
@@ -135,7 +135,7 @@ export const TEMPLATES = {
     label: "AI Literacy: completed", when: "When an AI Literacy learner earns the certificate. Sent instead of the generic course completed email.", kind: "account",
     subject: "You did it: {{course}} complete",
     cta: "View your certificate",
-    body: "Hi {{first_name}},\n\nYou have completed **{{course}}**. Well done.\n\nYour certificate number is **{{code}}**. Open it with the button below and press **Add to LinkedIn profile** to show it on your LinkedIn in one click. A short post about what you learned, tagging Zionstand Academy, helps others find the course too.\n\n{{guide}}\n\n**What next?** You now know what AI is good at and how to ask it well. **{{next_course}}** is the next step: short lessons on using AI for your real work, from emails and reports to spreadsheets and research. [See {{next_course}}]({{next_link}})",
+    body: "Hi {{first_name}},\n\nYou have completed **{{course}}**. Well done.\n\nYour certificate number is **{{code}}**. Open it with the button below, answer two quick questions about the course, then press **Add to LinkedIn profile** to show it on your LinkedIn in one click. A short post about what you learned, tagging Zionstand Academy, helps others find the course too.\n\n{{guide}}\n\n**What next?** You now know what AI is good at and how to ask it well. **{{next_course}}** is the next step: short lessons on using AI for your real work, from emails and reports to spreadsheets and research. [See {{next_course}}]({{next_link}})",
     vars: ["first_name", "name", "course", "code", "guide", "next_course", "next_link", "link"],
   },
   announcement: {
