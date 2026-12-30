@@ -343,6 +343,12 @@ test("9b. signing up from a course link enrols in a free course and sends paid c
 
   // Opened the course page, then used a plain sign-up link: the course is remembered.
   const seen = cookieOf(await get("/courses/ai-literacy-in-7-days"));
+  if (Date.now() < Date.parse("2027-01-31T00:00:00Z")) { // the offer copy hides itself once the free period ends
+    const top = (await (await get("/courses/ai-literacy-in-7-days")).text()).split('class="tele-strip"')[0];
+    assert.match(top, /class="free-flag"/); assert.match(top, /Start free now/);
+    assert.match(top, /Open now\. No start date\. Free until 31 January 2027\./);
+  }
+  assert.doesNotMatch(await (await get("/courses/paid")).text(), /class="free-flag"|Open now|Start free now/);
   assert.equal(seen, "__Host-course=ai-literacy-in-7-days");
   assert.equal(await nextOn("/signup", seen), "/courses/ai-literacy-in-7-days");
   assert.equal(await nextOn("/signup?next=%2Fdashboard", seen), "/dashboard"); // an explicit destination wins
