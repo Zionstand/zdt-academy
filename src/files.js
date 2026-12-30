@@ -76,7 +76,7 @@ export async function purgeFiles(env, where, id) {
 // ---------- serving ----------
 export async function serveFile(env, ctx, id, request = null) {
   if (!storageReady(env)) return new Response("Not found", { status: 404 });
-  const f = await env.DB.prepare("SELECT f.*, c.status AS course_status FROM files f LEFT JOIN courses c ON c.id = f.course_id WHERE f.id = ?").bind(id).first();
+  const f = await env.DB.prepare("SELECT f.*, c.status AS course_status, c.kind AS course_kind FROM files f LEFT JOIN courses c ON c.id = f.course_id WHERE f.id = ?").bind(id).first();
   if (!f) return new Response("Not found", { status: 404 });
   const staff = ctx.session && (ctx.session.user.role === "admin" || ctx.session.user.role === "instructor");
   // Files of a draft course are for staff only, whatever their kind, until the course is published.
@@ -84,7 +84,7 @@ export async function serveFile(env, ctx, id, request = null) {
   const open = f.kind !== "download" || f.visibility === "public";
   if (!open && !staff) {
     if (!ctx.session) return redirect(`/login?next=${encodeURIComponent(ctx.path)}`);
-    if (!f.course_id || f.course_status !== "published" || !(await enrolled(env, ctx.session, f.course_id))) return new Response("This file is for learners on the course.", { status: 403, headers: { "content-type": "text/plain" } });
+    if (!f.course_id || f.course_status !== "published" || !(await enrolled(env, ctx.session, f.course_id))) return new Response("You do not have access to this file yet.", { status: 403, headers: { "content-type": "text/plain" } });
   }
   // Range requests (audio seeking on iOS Safari, resumed downloads) get 206 with just the asked-for bytes.
   const size = Number(f.size) || 0;
@@ -93,6 +93,15 @@ export async function serveFile(env, ctx, id, request = null) {
   const obj = await env.FILES.get(f.r2_key, range ? { range: { offset: range.offset, length: range.length } } : undefined);
   if (!obj) return new Response("Not found", { status: 404 });
   if (f.kind === "download" && !staff) ctx.wait(env.DB.prepare("UPDATE files SET downloads = downloads + 1 WHERE id = ?").bind(f.id).run().catch(() => {}));
+  // Guides are not refunded once downloaded, so keep a record of who downloaded one and when.
+  // A download split into ranges is recorded once per person, so a resumed one does not add a row for every part.
+  if (f.course_kind === "guide" && !open && !staff && (!request || request.method === "GET")) {
+    const uid = ctx.session.user.id, detail = `${f.name} guide ${f.course_id}`.slice(0, 300);
+    ctx.wait((async () => {
+      if (range && (await env.DB.prepare("SELECT 1 FROM audit WHERE user_id = ? AND action = 'guide_downloaded' AND detail = ?").bind(uid, detail).first())) return;
+      await audit(env, uid, "guide_downloaded", detail);
+    })().catch(() => {}));
+  }
   const pdf = f.content_type === "application/pdf", audio = f.content_type.startsWith("audio/");
   // Serve downloadable PDFs as attachments rather than inline on the primary session origin, preserving origin isolation.
   const inline = f.kind !== "download" || audio || f.content_type.startsWith("image/");
@@ -189,7 +198,9 @@ export async function courseFilesPanel(env, ctx, course) {
   const back = `/admin/courses/${course.id}`;
   if (!storageReady(env)) return `<h2 style="margin:36px 0 12px">Course resources</h2>${notReady}`;
   const { results } = await env.DB.prepare("SELECT * FROM files WHERE course_id = ? AND lesson_id IS NULL AND kind = 'download' ORDER BY position, id").bind(course.id).all();
-  return `<h2 style="margin:36px 0 6px">Course resources</h2><p class="muted small">Guides, toolkits and templates for the whole course. Shown on the course page.</p>${uploadForm(ctx.session, { courseId: course.id, back, what: "a resource" })}${fileRows(ctx.session, results, back)}`;
+  const guide = course.kind === "guide";
+  const none = guide && !results.some((x) => x.visibility === "enrolled") ? `<div class="flash err" role="status">No file for buyers yet. Until you upload one, the page says "Available soon" and nobody can pay.</div>` : "";
+  return `<h2 style="margin:36px 0 6px">${guide ? "Guide files" : "Course resources"}</h2><p class="muted small">${guide ? "What people get when they buy. Choose Learners on the course for the paid file. Anyone with the link makes it a free sample." : "Guides, toolkits and templates for the whole course. Shown on the course page."}</p>${none}${uploadForm(ctx.session, { courseId: course.id, back, what: "a resource" })}${fileRows(ctx.session, results, back)}`;
 }
 
 export function coverUpload(env, ctx, course) {

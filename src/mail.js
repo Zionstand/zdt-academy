@@ -38,6 +38,13 @@ export const TEMPLATES = {
     body: "Hi {{first_name}},\n\nThank you. We have received your payment of **{{amount}}** for **{{course}}** (reference {{reference}}).\n\nYour access is active now and does not expire.",
     vars: ["first_name", "name", "course", "amount", "reference", "link"],
   },
+  guide_ready: {
+    label: "Guide ready to download", when: "When a guide is paid for, claimed free, or given by an admin.", kind: "account",
+    subject: "Your download is ready: {{guide}}",
+    cta: "Download your copy",
+    body: "Hi {{first_name}},\n\nThank you. Your copy of **{{guide}}** is ready.\n\n{{receipt}}\n\nLog in with this email address to download it. Your copy stays in My learning, so you can download it again at any time.",
+    vars: ["first_name", "name", "guide", "receipt", "link"],
+  },
   next_lesson: {
     label: "Next lesson reminder", when: "Each morning (8:00 Lagos time), to learners who have not studied for about a day. Never more than one a day, never twice for the same lesson.", kind: "reminder",
     subject: "Your next lesson: {{lesson}}",
@@ -184,7 +191,7 @@ async function unsubLink(env, user) {
 export async function compose(env, key, user, vars = {}, tpl = null) {
   const t = tpl || (await loadTemplate(env, key));
   const v = { name: user?.name || "", first_name: firstName(user?.name, user?.email), ...vars };
-  const raw = new Set(["link", "message", "feedback", "plan", "deadline_line", "guide", "next_link"]); // built by code, never from learner input
+  const raw = new Set(["link", "message", "feedback", "plan", "deadline_line", "guide", "receipt", "next_link"]); // built by code, never from learner input
   const subject = fill(t.subject, v).slice(0, 200) || "Zionstand Academy";
   const md = fill(t.body, v, raw);
   const off = t.kind === "reminder" ? await unsubLink(env, user) : "";

@@ -942,3 +942,98 @@ test("25. a comment is public only with the learner's consent and an admin's app
   await send("Changed text", false); assert.doesNotMatch(await page(), /Changed text/);
   for (const s of ["pending", "approved", "low", "all"]) assert.equal((await get(`/admin/feedback?show=${s}`, admin)).status, 200);
 });
+
+test("26. a guide: own page, never sold without a file, bought once, only the buyer can download it", async () => {
+  const hook = (event, data) => { const body = JSON.stringify({ event, data }); return fetch(B + "/webhooks/paystack", { method: "POST", body, headers: { "content-type": "application/json", "x-paystack-signature": createHmac("sha512", PAYSTACK).update(body).digest("hex") } }); };
+  // The seed script adds a draft that only staff can see, and running it twice adds nothing.
+  for (let i = 0; i < 2; i++) wr(["d1", "execute", "zionstand-academy", "--local", "--persist-to", STATE, "--file", join(ROOT, "content/prompt-to-paid.sql")]);
+  const [g, ...rest] = sql("SELECT id, kind, status, price_ngn FROM courses WHERE slug = 'prompt-to-paid'");
+  assert.equal(rest.length, 0); assert.deepEqual([g.kind, g.status, g.price_ngn], ["guide", "draft", 5000]);
+  assert.equal((await get("/guides/prompt-to-paid")).status, 404);
+  assert.equal((await get("/courses/prompt-to-paid")).status, 404);
+  assert.match(await (await get("/guides/prompt-to-paid", admin)).text(), /Draft, staff only/);
+
+  // Published without a file: no way to pay, on the page or by posting to checkout.
+  sql("UPDATE courses SET status = 'published' WHERE slug = 'prompt-to-paid'");
+  let page = await (await get("/guides/prompt-to-paid")).text();
+  assert.match(page, /Available soon/); assert.doesNotMatch(page, /Sign up to buy/);
+  const buyer = (await signup("Gee", "gee@x.io")).cookie, other = (await signup("Hal", "hal@x.io")).cookie;
+  const gt = await csrfFor("/account", buyer);
+  let r = await post("/courses/prompt-to-paid/checkout", { _csrf: gt }, { cookie: buyer });
+  assert.equal(r.headers.get("location"), "/guides/prompt-to-paid");
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM orders WHERE course_id = ${g.id}`)[0].n, 0);
+
+  // The admin uploads the PDF on the guide's own editor page.
+  assert.match(await (await get(`/admin/courses/${g.id}`, admin)).text(), /No file for buyers yet/);
+  const fd = new FormData();
+  for (const [k, v] of Object.entries({ _csrf: await csrfFor("/account", admin), kind: "download", course_id: String(g.id), visibility: "enrolled", back: `/admin/courses/${g.id}` })) fd.append(k, v);
+  fd.append("file", new Blob(["%PDF-1.7 guide body"], { type: "application/pdf" }), "Prompt to Paid.pdf");
+  assert.equal((await fetch(B + "/admin/files/upload", { method: "POST", body: fd, redirect: "manual", headers: { cookie: admin, origin: B } })).status, 303);
+  const editor = await (await get(`/admin/courses/${g.id}`, admin)).text();
+  assert.match(editor, /Guide files/); assert.doesNotMatch(editor, /No file for buyers yet|Add module/);
+  const fid = sql(`SELECT id FROM files WHERE course_id = ${g.id}`)[0].id, file = `/files/${fid}/Prompt-to-Paid.pdf`;
+
+  // On sale: right words, listed under Guides and not as a course, old-style links lead to the guide page.
+  page = await (await get("/guides/prompt-to-paid")).text();
+  assert.match(page, /Sign up to buy/); assert.match(page, /₦5,000/); assert.doesNotMatch(page, /syllabus|Certificate|\/files\//);
+  const cat = await (await get("/courses")).text();
+  assert.match(cat, /id="guides"/); assert.match(cat, /href="\/guides\/prompt-to-paid"/); assert.doesNotMatch(cat, /href="\/courses\/prompt-to-paid"/);
+  assert.equal((await get("/courses/prompt-to-paid")).headers.get("location"), "/guides/prompt-to-paid");
+  assert.equal((await get("/guides/paid")).headers.get("location"), "/courses/paid");
+  assert.match(await (await get("/sitemap.xml")).text(), /\/guides\/prompt-to-paid</);
+
+  // Not paid: no file. Logged out: log in first.
+  assert.match((await get(file)).headers.get("location"), /^\/login/);
+  assert.equal((await get(file, buyer)).status, 403);
+
+  // Signing up from the guide goes straight to Paystack.
+  r = await post("/signup", { name: "New", email: "newbuyer@x.io", password: PW, next: "/guides/prompt-to-paid", consent: "1" });
+  assert.match(r.headers.get("location"), /^https:\/\/checkout\.paystack\.com\/zs_/);
+
+  // Pay.
+  mailMode = "ok";
+  r = await post("/courses/prompt-to-paid/checkout", { _csrf: gt }, { cookie: buyer });
+  const ref = r.headers.get("location").split("/").pop();
+  assert.equal(sql(`SELECT amount_kobo FROM orders WHERE reference = '${ref}'`)[0].amount_kobo, 500000);
+  assert.equal((await get(file, buyer)).status, 403); // started, not paid
+  const noCourse = async () => (await (await get("/admin/students", admin)).text()).match(/(\d+) learners? ha(?:s|ve) no course/)?.[1];
+  const without = await noCourse(); assert.ok(Number(without) > 0);
+  const paid = { reference: ref, status: "success", amount: 500000, currency: "NGN", id: 9001 };
+  assert.equal((await hook("charge.success", paid)).status, 200);
+  assert.equal((await hook("charge.success", paid)).status, 200); // a repeat changes nothing
+  const receipts = sentMail.filter((m) => m.to[0] === "gee@x.io" && /Prompt to Paid/.test(m.subject));
+  assert.equal(receipts.length, 1); assert.match(receipts[0].text, /₦5,000/); assert.match(receipts[0].text, /\/guides\/prompt-to-paid/);
+  assert.match(await (await get(`/payment/callback?reference=${ref}`, buyer)).text(), /Get your download/);
+  // A download in parts leaves one record, not none and not one per part.
+  const downloads = async () => { await new Promise((ok) => setTimeout(ok, 300)); return sql(`SELECT COUNT(*) AS n FROM audit WHERE action = 'guide_downloaded' AND user_id = ${id("gee@x.io")}`)[0].n; };
+  for (const range of ["bytes=0-4", "bytes=5-"]) { assert.equal((await get(file, buyer, { range })).status, 206); assert.equal(await downloads(), 1); }
+  r = await get(file, buyer);
+  assert.equal(r.status, 200); assert.equal(await r.text(), "%PDF-1.7 guide body"); assert.match(r.headers.get("cache-control"), /private/);
+  assert.equal((await get(file, other)).status, 403);
+  assert.match(await (await get("/guides/prompt-to-paid", buyer)).text(), new RegExp(`href="${file}"`));
+  assert.match(await (await get("/dashboard", buyer)).text(), /My guides/);
+  assert.equal(await downloads(), 2);
+
+  // Buying a guide does not count as joining a course.
+  assert.equal(await noCourse(), without);
+
+  // A full refund closes the download.
+  assert.equal((await hook("refund.processed", { transaction_reference: ref, amount: 500000, id: 9002 })).status, 200);
+  assert.equal((await get(file, buyer)).status, 403);
+
+  // A guide takes no modules, even from an editor page left open since before it became one.
+  await post("/admin/modules/save", { _csrf: await csrfFor("/account", admin), course_id: String(g.id), title: "Late module" }, { cookie: admin });
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM modules WHERE course_id = ${g.id}`)[0].n, 0);
+
+  // The test email for a guide names a guide.
+  assert.match(await (await get("/admin/emails/guide_ready", admin)).text(), /Your download is ready: Prompt to Paid/);
+
+  // A free guide whose file was removed gives no access and sends no "ready" email.
+  sql(`UPDATE courses SET price_ngn = 0 WHERE id = ${g.id}`); sql(`UPDATE files SET visibility = 'public' WHERE id = ${fid}`);
+  await post("/courses/prompt-to-paid/enroll", { _csrf: await csrfFor("/account", other) }, { cookie: other });
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM enrollments WHERE course_id = ${g.id} AND user_id = ${id("hal@x.io")}`)[0].n, 0);
+
+  // A course with modules cannot be turned into a guide.
+  await post("/admin/courses/save", { _csrf: await csrfFor("/account", admin), id: "1", title: "AI Literacy", slug: "ai-literacy-in-7-days", status: "published", price_ngn: "0", kind: "guide" }, { cookie: admin });
+  assert.equal(sql("SELECT kind FROM courses WHERE id = 1")[0].kind, "course");
+});

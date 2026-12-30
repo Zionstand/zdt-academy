@@ -12,6 +12,7 @@ import { isPlanCourse, sendPlanWelcome, afterLessonDone, guideEarned } from "./n
 import { checkBadges, badgeNote, dashboardShelf } from "./badges.js";
 import { activityCard } from "./activities.js";
 import { lessonDownloads, courseResources } from "./files.js";
+import { itemPath, guideReady } from "./guides.js";
 import { coverArt } from "./design/components.js";
 import { trackCode, CHECK, LOCK } from "./design/art.js";
 import { LAUNCH, trackFor, daysLeft } from "./catalog.js";
@@ -49,6 +50,7 @@ const courseCover = (c) => `<div class="cover">${coverArt(c)}</div>`;
 export async function coursePage(env, ctx, slug) {
   const c = await env.DB.prepare("SELECT * FROM courses WHERE slug = ?").bind(slug).first();
   if (!c || (c.status !== "published" && !isStaff(ctx.session))) return notFound(ctx);
+  if (c.kind === "guide") return redirect(itemPath(c));
   const curr = await curriculum(env, c.id);
   const has = await enrolled(env, ctx.session, c.id);
   const done = new Set();
@@ -94,10 +96,15 @@ export async function coursePage(env, ctx, slug) {
 }
 
 export async function enroll(env, ctx, slug) {
-  const c = await env.DB.prepare("SELECT id, title, price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(slug).first();
+  const c = await env.DB.prepare("SELECT id, slug, title, price_ngn, kind FROM courses WHERE slug = ? AND status = 'published'").bind(slug).first();
   if (!c) return notFound(ctx);
-  if (c.price_ngn > 0) return redirect(`/courses/${slug}`);
+  if (c.price_ngn > 0) return redirect(itemPath(c));
+  if (c.kind === "guide" && !(await guideReady(env, c.id))) return redirect(itemPath(c)); // the page says "Available soon"
   const ins = await env.DB.prepare("INSERT OR IGNORE INTO enrollments (user_id, course_id, source) VALUES (?, ?, 'free')").bind(ctx.session.user.id, c.id).run();
+  if (c.kind === "guide") {
+    if (ins.meta?.changes) await later(ctx, sendTemplate(env, "guide_ready", ctx.session.user, { guide: c.title, link: siteUrl(env) + itemPath(c) }, { dedupe: `enrolled:${ctx.session.user.id}:${c.id}` }));
+    return redirect(itemPath(c));
+  }
   const first = await env.DB.prepare("SELECT id FROM lessons WHERE course_id = ? ORDER BY (SELECT position FROM modules m WHERE m.id = lessons.module_id), position, id LIMIT 1").bind(c.id).first();
   if (ins.meta?.changes && isPlanCourse(env, slug)) await later(ctx, sendPlanWelcome(env, ctx.session.user, { id: c.id, title: c.title, slug }));
   else if (ins.meta?.changes) await later(ctx, sendTemplate(env, "enrolled", ctx.session.user, { course: c.title, link: `${siteUrl(env)}${first ? `/learn/${slug}/${first.id}` : `/courses/${slug}`}` }, { dedupe: `enrolled:${ctx.session.user.id}:${c.id}` }));
@@ -161,16 +168,18 @@ export async function toggleComplete(env, ctx, slug, lessonId) {
 // ---------- dashboard ----------
 export async function dashboard(env, ctx) {
   const { results } = await env.DB.prepare(
-    `SELECT c.id, c.slug, c.title, c.summary, c.cover,
+    `SELECT c.id, c.slug, c.title, c.summary, c.cover, c.kind,
       (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS total,
       (SELECT COUNT(*) FROM progress p JOIN lessons l ON l.id = p.lesson_id WHERE p.user_id = ? AND l.course_id = c.id) AS done,
       (SELECT code FROM certificates ce WHERE ce.user_id = ? AND ce.course_id = c.id) AS cert
      FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.user_id = ? AND c.status = 'published' ORDER BY e.created_at DESC`,
   ).bind(ctx.session.user.id, ctx.session.user.id, ctx.session.user.id).all();
-  const list = results.length
-    ? `<div class="grid g3">${results.map((c) => { const pct = c.total ? Math.round((c.done / c.total) * 100) : 0; return `<a class="card" href="/courses/${esc(c.slug)}">${courseCover(c)}<h3>${esc(c.title)}</h3><div class="bar" style="margin:14px 0 6px"><i style="width:${pct}%"></i></div><span class="small muted">${c.done} of ${c.total} lessons &middot; ${pct}%${c.cert ? " &middot; certificate earned" : ""}</span></a>`; }).join("")}</div>`
+  const guides = results.filter((c) => c.kind === "guide"), mine = results.filter((c) => c.kind !== "guide");
+  const shelf = guides.length ? `<h2 style="margin:40px 0 16px;font-size:1.6rem">My guides</h2><div class="grid g3">${guides.map((c) => `<a class="card" href="${esc(itemPath(c))}"><h3>${esc(c.title)}</h3><p class="small muted" style="margin-top:10px">Open to download your copy</p></a>`).join("")}</div>` : "";
+  const list = mine.length
+    ? `<div class="grid g3">${mine.map((c) => { const pct = c.total ? Math.round((c.done / c.total) * 100) : 0; return `<a class="card" href="/courses/${esc(c.slug)}">${courseCover(c)}<h3>${esc(c.title)}</h3><div class="bar" style="margin:14px 0 6px"><i style="width:${pct}%"></i></div><span class="small muted">${c.done} of ${c.total} lessons &middot; ${pct}%${c.cert ? " &middot; certificate earned" : ""}</span></a>`; }).join("")}</div>`
     : `<div class="card" style="text-align:center;padding:40px"><h3>You have not started a course yet</h3><p class="muted" style="margin:8px 0 18px">Pick a course and start learning.</p><a class="btn" href="/">Browse courses</a></div>`;
-  return render({ ...ctx, title: "My learning | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap"><h1 style="font-size:2rem;margin-bottom:6px">My learning</h1><p class="muted" style="margin-bottom:24px">Welcome${ctx.session.user.name ? ", " + esc(ctx.session.user.name) : ""}. <a href="/orders">My payments</a></p>${await dashboardShelf(env, ctx.session.user.id)}${list}</div></section>` });
+  return render({ ...ctx, title: "My learning | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap"><h1 style="font-size:2rem;margin-bottom:6px">My learning</h1><p class="muted" style="margin-bottom:24px">Welcome${ctx.session.user.name ? ", " + esc(ctx.session.user.name) : ""}. <a href="/orders">My payments</a></p>${await dashboardShelf(env, ctx.session.user.id)}${list}${shelf}</div></section>` });
 }
 
 // ---------- auth ----------
@@ -225,10 +234,10 @@ export function rememberCourse(ctx, res, slug) {
   h.append("set-cookie", courseCookie(slug, 60 * 60 * 24 * 7));
   return new Response(res.body, { status: res.status, headers: h });
 }
-// "/courses/<slug>" and "/learn/<slug>/...", with or without a query string such as ?utm_source=...
+// "/courses/<slug>" and "/learn/<slug>/..." and "/guides/<slug>", with or without a query string such as ?utm_source=...
 async function courseFromPath(env, path) {
-  const m = /^\/(?:courses|learn)\/([a-z0-9-]{1,120})(?:[/?#]|$)/.exec(path || "");
-  return m ? env.DB.prepare("SELECT slug, title, price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(m[1]).first() : null;
+  const m = /^\/(?:courses|learn|guides)\/([a-z0-9-]{1,120})(?:[/?#]|$)/.exec(path || "");
+  return m ? env.DB.prepare("SELECT slug, title, price_ngn, kind FROM courses WHERE slug = ? AND status = 'published'").bind(m[1]).first() : null;
 }
 // A "next" in the link wins. The remembered course only fills in when the link names no destination.
 export async function signupGet(request, env, ctx, next) {
@@ -239,10 +248,10 @@ export async function signupGet(request, env, ctx, next) {
 
 export async function signupPage(env, ctx, { next = "", msg = "", v = {}, status = 200 } = {}) {
   const c = await courseFromPath(env, next);
-  const pays = !!c && c.price_ngn > 0;
+  const pays = !!c && c.price_ngn > 0, guide = !!c && c.kind === "guide";
   const intro = !c ? "Free courses are open to everyone."
-    : `${pays ? `You are joining <b>${esc(c.title)}</b> (${ngn(c.price_ngn)}). ${payEnabled(env) ? `Next step: secure payment by Paystack. Read our <a href="/refunds" target="_blank" rel="noopener">refund policy</a> before you pay.` : "Create your account first, then request access on the course page."}` : `You are joining <b>${esc(c.title)}</b>, free. We enrol you as soon as your account is ready.`} <a href="/signup?next=%2Fdashboard">Just create an account</a>`;
-  const button = !c ? "Create account" : !pays ? "Create account and start" : payEnabled(env) ? "Create account and pay" : "Create account";
+    : `${pays ? `You are ${guide ? "buying" : "joining"} <b>${esc(c.title)}</b> (${ngn(c.price_ngn)}). ${payEnabled(env) ? `Next step: secure payment by Paystack. Read our <a href="/refunds" target="_blank" rel="noopener">refund policy</a> before you pay.` : `Create your account first, then request access on the ${guide ? "guide" : "course"} page.`}` : guide ? `Your free copy of <b>${esc(c.title)}</b> is ready as soon as you have an account.` : `You are joining <b>${esc(c.title)}</b>, free. We enrol you as soon as your account is ready.`} <a href="/signup?next=%2Fdashboard">Just create an account</a>`;
+  const button = !c ? "Create account" : !pays ? (guide ? "Create account and download" : "Create account and start") : payEnabled(env) ? "Create account and pay" : "Create account";
   return render({ ...ctx, status, formHosts: pays ? payFormHosts(env) : "", title: "Create your account | Zionstand Academy", robots: "noindex", body: box(`<h1 style="font-size:1.7rem">Create your free account</h1><p class="muted small" style="margin-top:6px">${intro}</p>${msg ? `<div class="flash err" role="alert" style="margin-top:12px">${esc(msg)}</div>` : ""}<form method="post" action="/signup"><input type="hidden" name="next" value="${esc(next)}"><label for="n">Your name</label><input id="n" type="text" name="name" value="${esc(v.name || "")}" autocomplete="name" required><label for="e">Email</label><input id="e" type="email" name="email" value="${esc(v.email || "")}" autocomplete="username" required><label for="ph">WhatsApp number <small class="muted">(optional, for class reminders)</small></label><input id="ph" type="tel" name="phone" value="${esc(v.phone || "")}" inputmode="tel" autocomplete="tel" placeholder="+234 803 000 0000" maxlength="30"><label for="p">Password (10 characters or more)</label><input id="p" type="password" name="password" autocomplete="new-password" minlength="10" required><label class="check"><input type="checkbox" name="consent" value="1"${v.consent ? " checked" : ""} required> <span>I agree to the <a href="/terms" target="_blank" rel="noopener">terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy notice</a>, and to get emails about my courses. I can turn off reminders at any time in my account.</span></label><input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><p style="margin-top:20px"><button class="btn" type="submit">${button}</button></p></form><p class="small muted" style="margin-top:16px">Already registered? <a href="/login${next ? "?next=" + encodeURIComponent(next) : ""}">Log in</a></p>`) });
 }
 

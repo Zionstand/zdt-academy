@@ -15,6 +15,7 @@ import { activityPage } from "./activities.js";
 import * as W from "./workshop.js";
 import * as EV from "./events.js";
 import * as F from "./files.js";
+import { guidePage } from "./guides.js";
 import * as N from "./nudges.js";
 import { render } from "./ui.js";
 import { esc } from "../shared/html.js";
@@ -125,6 +126,8 @@ const app = {
         if (path.startsWith("/activities/")) return activityPage(path.slice(12)) || S.notFound(ctx);
         let m;
         if ((m = path.match(/^\/courses\/([a-z0-9-]+)$/))) return S.rememberCourse(ctx, await S.coursePage(env, ctx, m[1]), m[1]);
+        if (path === "/guides") return redirect("/courses#guides");
+        if ((m = path.match(/^\/guides\/([a-z0-9-]+)$/))) return guidePage(env, ctx, m[1]);
         if ((m = path.match(/^\/events\/([a-z0-9-]+)\.ics$/))) return EV.eventIcs(env, m[1]);
         if ((m = path.match(/^\/events\/([a-z0-9-]+)$/))) return EV.eventPage(env, ctx, m[1], url);
         if ((m = path.match(/^\/learn\/([a-z0-9-]+)\/(\d+)$/))) return S.rememberCourse(ctx, await S.lessonPage(env, ctx, m[1], Number(m[2])), m[1]);

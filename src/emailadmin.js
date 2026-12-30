@@ -9,12 +9,13 @@ const back = (path, ok, err) => redirect(`${path}${path.includes("?") ? "&" : "?
 const int = (v, d = 0) => { const n = parseInt(String(v), 10); return Number.isFinite(n) ? n : d; };
 const MODE = { cloudflare: "Cloudflare Email Service", resend: "Resend", off: "Not set up" };
 
-const sampleVars = (env) => ({ course: "AI Literacy in 7 Days", lesson: "The STAND prompt method", minutes: 10, percent: 29, done: 2, total: 7, module: "Day 3: Asking well", result: "Passed", feedback: "Feedback from your instructor:\n\nClear and specific. Next time, add the deadline to the Needs part.", code: "ZA-SAMPLE1234", amount: "₦15,000", reference: "ZA-1234-ABCD", link: `${siteUrl(env)}/`, subject: "A note from Zionstand Academy", message: "Your message appears here.",
+const sampleVars = (env, key) => ({ course: "AI Literacy in 7 Days", lesson: "The STAND prompt method", minutes: 10, percent: 29, done: 2, total: 7, module: "Day 3: Asking well", result: "Passed", feedback: "Feedback from your instructor:\n\nClear and specific. Next time, add the deadline to the Needs part.", code: "ZA-SAMPLE1234", amount: "₦15,000", reference: "ZA-1234-ABCD", receipt: "We have received your payment of **₦5,000** (reference ZA-1234-ABCD).", link: `${siteUrl(env)}/`, subject: "A note from Zionstand Academy", message: "Your message appears here.",
   day: 3, left: 4, todo: "4 lessons plus the quizzes and short tasks", finish_by: "Sunday 24 January", free_until: "31 January",
   plan: ["AI in plain language", "Your first conversation with AI", "The STAND prompt method", "When AI gets it wrong", "Protecting your data", "Ten everyday tasks AI does well", "Building the habit"].map((t, i) => `${i + 1}. **Day ${i + 1}:** ${t} (about 10 minutes)`).join("\n"),
   deadline_line: "Finish by Sunday 24 January and the **AI Starter Guide for Working Professionals** (PDF) is yours free.",
   guide: `You finished by Sunday 24 January, so your free copy of the **AI Starter Guide for Working Professionals** is ready: [download the guide](${siteUrl(env)}/rewards/starter-guide). Sign in with this email to open it.`,
-  next_course: "AI for Everyday Work", next_link: `${siteUrl(env)}/courses` });
+  next_course: "AI for Everyday Work", next_link: `${siteUrl(env)}/courses`,
+  ...(key === "guide_ready" ? { guide: "Prompt to Paid", link: `${siteUrl(env)}/guides/prompt-to-paid` } : {}) });
 
 export async function emailsPage(env, ctx, subnav) {
   const mode = mailMode(env);
@@ -37,7 +38,7 @@ export async function emailsPage(env, ctx, subnav) {
 export async function emailEditor(env, ctx, subnav, key) {
   const t = await loadTemplate(env, key);
   if (!t || t.fixed) return null;
-  const msg = await compose(env, key, ctx.session.user, sampleVars(env), t);
+  const msg = await compose(env, key, ctx.session.user, sampleVars(env, key), t);
   const body = wrap(`${subnav("/admin/emails")}<p class="small"><a href="/admin/emails">&larr; Emails</a></p><h1 style="font-size:2rem;margin:8px 0 4px">${esc(t.label)}</h1><p class="muted" style="margin-bottom:18px">${esc(t.when)}</p><div class="split"><form method="post" action="/admin/emails/save" class="card">${csrf(ctx.session)}<input type="hidden" name="key" value="${esc(key)}"><label style="display:flex;gap:10px;align-items:center;font-weight:600;margin-top:0"><input type="checkbox" name="enabled" value="1" ${t.enabled ? "checked" : ""} style="width:auto"> Send this email</label><label for="s">Subject</label><input id="s" type="text" name="subject" value="${esc(t.subject)}" maxlength="200" required><label for="b">Message (Markdown)</label><textarea id="b" name="body_md" class="md" style="min-height:260px" maxlength="10000" required>${esc(t.body)}</textarea><label for="c">Button label (leave empty for no button)</label><input id="c" type="text" name="cta" value="${esc(t.cta)}" maxlength="60"><p class="small muted" style="margin-top:10px">Placeholders you can use: ${t.vars.map((v) => `<code>{{${esc(v)}}}</code>`).join(" ")}. The button always links to the right page.</p><div class="row" style="margin-top:16px"><button class="btn" type="submit" name="action" value="save">Save</button><button class="btn sec" type="submit" name="action" value="test">Send me a test</button>${t.edited ? '<button class="btn sec" type="submit" name="action" value="reset" formnovalidate>Restore default wording</button>' : ""}</div></form><div><p class="small muted" style="margin-bottom:6px">Preview with sample details (saved version). Subject: <b>${esc(msg.subject)}</b></p><iframe title="Email preview" srcdoc="${esc(msg.html)}" style="width:100%;height:640px;border:1px solid #d8d3c8;border-radius:0;background:#f4f1ea" sandbox></iframe></div></div>`);
   return render({ ...ctx, title: `${t.label} | Emails`, robots: "noindex", body });
 }
@@ -55,7 +56,7 @@ export async function emailSave(env, ctx, f) {
   const subject = String(f.get("subject") || "").trim().slice(0, 200), body = String(f.get("body_md") || "").trim().slice(0, 10000), cta = String(f.get("cta") || "").trim().slice(0, 60), enabled = f.get("enabled") ? 1 : 0;
   if (!subject || !body) return back(`/admin/emails/${key}`, "", "The subject and message cannot be empty.");
   if (action === "test") {
-    const res = await sendTemplate(env, key, ctx.session.user, sampleVars(env), { force: true, tpl: { ...d, subject, body, cta, enabled: true } });
+    const res = await sendTemplate(env, key, ctx.session.user, sampleVars(env, key), { force: true, tpl: { ...d, subject, body, cta, enabled: true } });
     return res === "sent" ? back(`/admin/emails/${key}`, `Test sent to ${ctx.session.user.email}. Not saved yet.`) : back(`/admin/emails/${key}`, "", mailMode(env) === "off" ? "Email is not set up yet, so the test was not sent." : "The test could not be sent. See Recent emails for the reason.");
   }
   await env.DB.prepare("INSERT INTO email_templates (key, subject, body_md, cta, enabled) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET subject = excluded.subject, body_md = excluded.body_md, cta = excluded.cta, enabled = excluded.enabled, updated_at = datetime('now')").bind(key, subject, body, cta, enabled).run();
