@@ -12,7 +12,7 @@ import { isPlanCourse, sendPlanWelcome, afterLessonDone, guideEarned } from "./n
 import { checkBadges, badgeNote, dashboardShelf } from "./badges.js";
 import { activityCard } from "./activities.js";
 import { lessonDownloads, courseResources } from "./files.js";
-import { itemPath } from "./guides.js";
+import { itemPath, guideReady } from "./guides.js";
 import { coverArt } from "./design/components.js";
 import { trackCode, CHECK, LOCK } from "./design/art.js";
 import { LAUNCH, trackFor, daysLeft } from "./catalog.js";
@@ -99,6 +99,7 @@ export async function enroll(env, ctx, slug) {
   const c = await env.DB.prepare("SELECT id, slug, title, price_ngn, kind FROM courses WHERE slug = ? AND status = 'published'").bind(slug).first();
   if (!c) return notFound(ctx);
   if (c.price_ngn > 0) return redirect(itemPath(c));
+  if (c.kind === "guide" && !(await guideReady(env, c.id))) return redirect(itemPath(c)); // the page says "Available soon"
   const ins = await env.DB.prepare("INSERT OR IGNORE INTO enrollments (user_id, course_id, source) VALUES (?, ?, 'free')").bind(ctx.session.user.id, c.id).run();
   if (c.kind === "guide") {
     if (ins.meta?.changes) await later(ctx, sendTemplate(env, "guide_ready", ctx.session.user, { guide: c.title, link: siteUrl(env) + itemPath(c) }, { dedupe: `enrolled:${ctx.session.user.id}:${c.id}` }));

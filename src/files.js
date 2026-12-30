@@ -94,7 +94,14 @@ export async function serveFile(env, ctx, id, request = null) {
   if (!obj) return new Response("Not found", { status: 404 });
   if (f.kind === "download" && !staff) ctx.wait(env.DB.prepare("UPDATE files SET downloads = downloads + 1 WHERE id = ?").bind(f.id).run().catch(() => {}));
   // Guides are not refunded once downloaded, so keep a record of who downloaded one and when.
-  if (f.course_kind === "guide" && !open && !staff && !range && (!request || request.method === "GET")) ctx.wait(audit(env, ctx.session.user.id, "guide_downloaded", `${f.name} guide ${f.course_id}`));
+  // A download split into ranges is recorded once per person, so a resumed one does not add a row for every part.
+  if (f.course_kind === "guide" && !open && !staff && (!request || request.method === "GET")) {
+    const uid = ctx.session.user.id, detail = `${f.name} guide ${f.course_id}`.slice(0, 300);
+    ctx.wait((async () => {
+      if (range && (await env.DB.prepare("SELECT 1 FROM audit WHERE user_id = ? AND action = 'guide_downloaded' AND detail = ?").bind(uid, detail).first())) return;
+      await audit(env, uid, "guide_downloaded", detail);
+    })().catch(() => {}));
+  }
   const pdf = f.content_type === "application/pdf", audio = f.content_type.startsWith("audio/");
   // Serve downloadable PDFs as attachments rather than inline on the primary session origin, preserving origin isolation.
   const inline = f.kind !== "download" || audio || f.content_type.startsWith("image/");

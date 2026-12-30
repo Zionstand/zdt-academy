@@ -996,26 +996,42 @@ test("26. a guide: own page, never sold without a file, bought once, only the bu
   const ref = r.headers.get("location").split("/").pop();
   assert.equal(sql(`SELECT amount_kobo FROM orders WHERE reference = '${ref}'`)[0].amount_kobo, 500000);
   assert.equal((await get(file, buyer)).status, 403); // started, not paid
+  const noCourse = async () => (await (await get("/admin/students", admin)).text()).match(/(\d+) learners? ha(?:s|ve) no course/)?.[1];
+  const without = await noCourse(); assert.ok(Number(without) > 0);
   const paid = { reference: ref, status: "success", amount: 500000, currency: "NGN", id: 9001 };
   assert.equal((await hook("charge.success", paid)).status, 200);
   assert.equal((await hook("charge.success", paid)).status, 200); // a repeat changes nothing
   const receipts = sentMail.filter((m) => m.to[0] === "gee@x.io" && /Prompt to Paid/.test(m.subject));
   assert.equal(receipts.length, 1); assert.match(receipts[0].text, /₦5,000/); assert.match(receipts[0].text, /\/guides\/prompt-to-paid/);
   assert.match(await (await get(`/payment/callback?reference=${ref}`, buyer)).text(), /Get your download/);
+  // A download in parts leaves one record, not none and not one per part.
+  const downloads = async () => { await new Promise((ok) => setTimeout(ok, 300)); return sql(`SELECT COUNT(*) AS n FROM audit WHERE action = 'guide_downloaded' AND user_id = ${id("gee@x.io")}`)[0].n; };
+  for (const range of ["bytes=0-4", "bytes=5-"]) { assert.equal((await get(file, buyer, { range })).status, 206); assert.equal(await downloads(), 1); }
   r = await get(file, buyer);
   assert.equal(r.status, 200); assert.equal(await r.text(), "%PDF-1.7 guide body"); assert.match(r.headers.get("cache-control"), /private/);
   assert.equal((await get(file, other)).status, 403);
   assert.match(await (await get("/guides/prompt-to-paid", buyer)).text(), new RegExp(`href="${file}"`));
   assert.match(await (await get("/dashboard", buyer)).text(), /My guides/);
-  await new Promise((ok) => setTimeout(ok, 300));
-  assert.equal(sql(`SELECT COUNT(*) AS n FROM audit WHERE action = 'guide_downloaded' AND user_id = ${id("gee@x.io")}`)[0].n, 1);
+  assert.equal(await downloads(), 2);
 
   // Buying a guide does not count as joining a course.
-  assert.match(await (await get("/admin/students", admin)).text(), /have no course|has no course/);
+  assert.equal(await noCourse(), without);
 
   // A full refund closes the download.
   assert.equal((await hook("refund.processed", { transaction_reference: ref, amount: 500000, id: 9002 })).status, 200);
   assert.equal((await get(file, buyer)).status, 403);
+
+  // A guide takes no modules, even from an editor page left open since before it became one.
+  await post("/admin/modules/save", { _csrf: await csrfFor("/account", admin), course_id: String(g.id), title: "Late module" }, { cookie: admin });
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM modules WHERE course_id = ${g.id}`)[0].n, 0);
+
+  // The test email for a guide names a guide.
+  assert.match(await (await get("/admin/emails/guide_ready", admin)).text(), /Your download is ready: Prompt to Paid/);
+
+  // A free guide whose file was removed gives no access and sends no "ready" email.
+  sql(`UPDATE courses SET price_ngn = 0 WHERE id = ${g.id}`); sql(`UPDATE files SET visibility = 'public' WHERE id = ${fid}`);
+  await post("/courses/prompt-to-paid/enroll", { _csrf: await csrfFor("/account", other) }, { cookie: other });
+  assert.equal(sql(`SELECT COUNT(*) AS n FROM enrollments WHERE course_id = ${g.id} AND user_id = ${id("hal@x.io")}`)[0].n, 0);
 
   // A course with modules cannot be turned into a guide.
   await post("/admin/courses/save", { _csrf: await csrfFor("/account", admin), id: "1", title: "AI Literacy", slug: "ai-literacy-in-7-days", status: "published", price_ngn: "0", kind: "guide" }, { cookie: admin });

@@ -140,9 +140,9 @@ async function courseSave(env, ctx, f) {
   const summary = String(f.get("summary") || "").trim().slice(0, 300), desc = String(f.get("description_md") || "").slice(0, 100000);
   if (id) {
     if (admin) {
-      await env.DB.prepare("UPDATE courses SET slug=?, title=?, summary=?, description_md=?, cover=?, level=?, price_ngn=?, kind=?, status=?, updated_at=datetime('now') WHERE id=?").bind(slug, title, summary, desc, cover, level, price, kind, status, id).run();
+      await env.DB.prepare("UPDATE courses SET slug=?, title=?, summary=?, description_md=?, cover=?, level=?, price_ngn=?, kind=CASE WHEN ?='guide' AND EXISTS (SELECT 1 FROM modules m WHERE m.course_id = courses.id) THEN kind ELSE ? END, status=?, updated_at=datetime('now') WHERE id=?").bind(slug, title, summary, desc, cover, level, price, kind, kind, status, id).run();
     } else {
-      await env.DB.prepare("UPDATE courses SET slug=?, title=?, summary=?, description_md=?, cover=?, level=?, kind=?, status=?, updated_at=datetime('now') WHERE id=?").bind(slug, title, summary, desc, cover, level, kind, status, id).run();
+      await env.DB.prepare("UPDATE courses SET slug=?, title=?, summary=?, description_md=?, cover=?, level=?, kind=CASE WHEN ?='guide' AND EXISTS (SELECT 1 FROM modules m WHERE m.course_id = courses.id) THEN kind ELSE ? END, status=?, updated_at=datetime('now') WHERE id=?").bind(slug, title, summary, desc, cover, level, kind, kind, status, id).run();
     }
     await audit(env, ctx.session.user.id, "course_saved", `${title} (${status})`);
     return back(here, "Saved.");
@@ -277,7 +277,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
       const cid = int(f.get("course_id")), id = int(f.get("id")), title = String(f.get("title") || "").trim().slice(0, 160);
       if (!title) return back(`/admin/courses/${cid}`, "", "Module needs a title.");
       if (id) await env.DB.prepare("UPDATE modules SET title=?, position=? WHERE id=? AND course_id=?").bind(title, int(f.get("position")), id, cid).run();
-      else { const mx = await env.DB.prepare("SELECT COALESCE(MAX(position),0)+1 AS p FROM modules WHERE course_id = ?").bind(cid).first(); await env.DB.prepare("INSERT INTO modules (course_id, title, position) VALUES (?,?,?)").bind(cid, title, mx.p).run(); }
+      else { const mx = await env.DB.prepare("SELECT COALESCE(MAX(position),0)+1 AS p FROM modules WHERE course_id = ?").bind(cid).first(); const ins = await env.DB.prepare("INSERT INTO modules (course_id, title, position) SELECT id, ?, ? FROM courses WHERE id = ? AND kind = 'course'").bind(title, mx.p, cid).run(); if (!ins.meta?.changes) return back(`/admin/courses/${cid}`, "", "This is a guide, so it cannot have modules."); }
       return back(`/admin/courses/${cid}`, "Module saved.");
     }
     if (path === "/admin/modules/delete") {
