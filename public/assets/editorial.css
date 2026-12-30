@@ -384,3 +384,4 @@ a.tl:hover .tl-go{background:var(--crimson);border-color:var(--crimson);color:#f
 .fb-facts{display:grid;gap:14px;margin:0}.fb-facts dt{font-size:.84rem;color:var(--ink-3)}.fb-facts dd{margin:2px 0 0;font-weight:600;overflow-wrap:anywhere}
 .fb-given{color:var(--crimson);letter-spacing:.08em}.fb-given i{font-style:normal;color:var(--hair-2)}
 .cd-said{margin-top:var(--s8)}.cd-said h2{margin-bottom:20px}.cd-said ul{list-style:none;padding:0;margin:0 0 16px;border-top:1px solid var(--ink)}.cd-said li{padding:22px 0;border-bottom:1px solid var(--hair-2)}.cd-said blockquote{margin:0 0 10px;font-size:1.08rem;line-height:1.6;max-width:64ch;overflow-wrap:anywhere}
+.cover-a4{aspect-ratio:210/297!important}.rail-in .btn small{font-weight:500;opacity:.8}.cd-grid .rail{scroll-margin-top:calc(var(--hdr) + 16px)}

@@ -28,7 +28,7 @@ These terms apply when you use Zionstand Academy at academy.zionstand.com (the "
 
 ## Prices and payment
 
-- Prices are in Nigerian naira (NGN) and are shown on each course page. Founding or promotional prices apply only until the date shown.
+- Prices are in Nigerian naira (NGN) and are shown on each course or guide page. Founding or promotional prices apply only until the date shown.
 - Payments are processed by Paystack. We never see or store your full card details.
 - Refunds follow our [refund policy](/refunds).
 
@@ -40,7 +40,7 @@ These terms apply when you use Zionstand Academy at academy.zionstand.com (the "
 
 ## Acceptable use
 
-Do not copy, resell, record or share course videos, text, quizzes or activities outside your own learning. Do not try to break, overload or get around the security of the Academy. Be respectful in anything you submit. We may suspend an account that breaks these rules, and refund any unused paid course where the law requires it.
+Do not copy, resell, record or share course videos, text, guides, quizzes or activities outside your own learning. Do not try to break, overload or get around the security of the Academy. Be respectful in anything you submit. We may suspend an account that breaks these rules, and refund any unused paid course where the law requires it.
 
 ## Course content and AI tools
 
@@ -120,7 +120,7 @@ const REFUNDS = `# Refund policy
 
 Last updated: ${UPDATED}
 
-We want you to be happy with every course you pay for. This policy applies to paid courses bought on Zionstand Academy.
+We want you to be happy with every course you pay for. This policy applies to paid courses and guides bought on Zionstand Academy.
 
 ## When you can get a full refund
 
@@ -131,7 +131,14 @@ You can ask for a full refund if both of these are true:
 
 Example: you pay for a founding cohort course on 20 January and the cohort starts on 1 February. You can ask for a refund until 8 February, as long as you have completed less than 30% of the lessons.
 
-## When we cannot refund
+## Guides and other downloads
+
+You receive the whole guide at once, so the rules are different from a course:
+
+- **Before you download it:** ask within 7 days of paying and we refund you in full.
+- **After you download it:** we cannot refund it, unless the file is faulty or is not what the page described. Tell us and we will replace it or refund you.
+
+## When we cannot refund a course
 
 - After the refund window above has passed.
 - After you have completed 30% or more of the course, or received its certificate.

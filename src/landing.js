@@ -6,6 +6,7 @@ import { render, ngn } from "./ui.js";
 import { coverArt } from "./design/components.js";
 import { ARROW, trackCode } from "./design/art.js";
 import { upcomingForSitemap } from "./events.js";
+import { itemPath } from "./guides.js";
 
 export { LAUNCH, TRACKS } from "./catalog.js";
 import { LAUNCH, TRACKS, daysLeft } from "./catalog.js";
@@ -14,8 +15,8 @@ const mail = (subject) => `mailto:${LAUNCH.support}?subject=${encodeURIComponent
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const two = (n) => String(n).padStart(2, "0");
 
-async function published(env) {
-  const { results } = await env.DB.prepare("SELECT c.slug, c.title, c.summary, c.level, c.price_ngn, c.cover, (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS lessons, (SELECT COALESCE(SUM(l.duration_min), 0) FROM lessons l WHERE l.course_id = c.id) AS minutes FROM courses c WHERE status = 'published' ORDER BY position, id").all();
+async function published(env, kind = "course") {
+  const { results } = await env.DB.prepare("SELECT c.slug, c.title, c.summary, c.level, c.price_ngn, c.cover, c.kind, (SELECT COUNT(*) FROM lessons l WHERE l.course_id = c.id) AS lessons, (SELECT COALESCE(SUM(l.duration_min), 0) FROM lessons l WHERE l.course_id = c.id) AS minutes FROM courses c WHERE status = 'published' AND kind = ? ORDER BY position, id").bind(kind).all();
   return results;
 }
 const freeNow = (slug) => slug === LAUNCH.freeCourse && daysLeft(LAUNCH.freeUntil) >= 0;
@@ -80,10 +81,11 @@ export async function home(env, ctx) {
 // ---------- catalogue ----------
 // Filters work without JavaScript (?price=free|paid is filtered on the server); app.js filters in place when it can.
 const pubCard = (c) => `<li class="pub-li" data-price="${c.price_ngn > 0 ? "paid" : "free"}" data-reveal><a class="pub" href="/courses/${esc(c.slug)}"><span class="pub-cover">${coverArt(c)}</span><span class="pub-meta"><span class="micro">${esc(c.level)} &middot; ${plural(c.lessons, "lesson")}${c.minutes ? ` &middot; ${c.minutes} min` : ""}</span><b>${esc(c.title)}</b><span class="pub-sum">${esc(c.summary)}</span><span class="pub-price">${freeNow(c.slug) ? `Free <span class="micro">until ${esc(LAUNCH.freeUntilLabel)}</span>` : c.price_ngn ? esc(ngn(c.price_ngn)) : "Free"}</span></span></a></li>`;
+const guideCard = (c) => `<li class="pub-li" data-price="${c.price_ngn > 0 ? "paid" : "free"}" data-reveal><a class="pub" href="${esc(itemPath(c))}"><span class="pub-cover cover-a4">${coverArt(c, { label: "Guide" })}</span><span class="pub-meta"><span class="micro">${esc(c.level)} &middot; Guide to download</span><b>${esc(c.title)}</b><span class="pub-sum">${esc(c.summary)}</span><span class="pub-price">${esc(ngn(c.price_ngn))}</span></span></a></li>`;
 const plannedRow = (p) => `<li data-price="${p.price === "free" ? "free" : "paid"}"><span class="micro">Coming soon</span><b>${esc(p.title)}</b><span class="small muted">${esc(p.summary)}</span><span class="micro">${esc(p.level)} &middot; ${p.price === "free" ? "Free" : "Paid"}</span></li>`;
 
 export async function courses(env, ctx, url) {
-  const live = await published(env);
+  const [live, guides] = await Promise.all([published(env), published(env, "guide")]);
   const want = ["free", "paid"].includes(url?.searchParams?.get("price")) ? url.searchParams.get("price") : "";
   const keep = (price) => !want || price === want;
   const bySlug = new Map(live.map((c) => [c.slug, c]));
@@ -103,8 +105,12 @@ ${pubsShown.length ? `<ul class="shelf">${pubsShown.map(pubCard).join("")}</ul>`
     const more = [...bySlug.values()].filter((c) => keep(c.price_ngn > 0 ? "paid" : "free"));
     sections.push(`<section class="trk" id="track-more" aria-labelledby="trk-more"><header class="trk-head"><span class="micro trk-code">TRK-00</span><h2 id="trk-more">More courses</h2></header>${more.length ? `<ul class="shelf">${more.map(pubCard).join("")}</ul>` : ""}<p class="trk-empty muted small"${more.length ? " hidden" : ""}>Nothing ${want} here yet.</p></section>`);
   }
+  if (guides.length) {
+    const shown = guides.filter((c) => keep(c.price_ngn > 0 ? "paid" : "free"));
+    sections.push(`<section class="trk" id="guides" aria-labelledby="trk-guides"><header class="trk-head" data-reveal><span class="micro trk-code">Guides</span><h2 id="trk-guides">Guides to download</h2><p>Practical toolkits you buy once, download and work through on your own.</p><p class="micro trk-n"><i class="dot is-live"></i>${guides.length} available</p></header>${shown.length ? `<ul class="shelf">${shown.map(guideCard).join("")}</ul>` : ""}<p class="trk-empty muted small"${shown.length ? " hidden" : ""}>Nothing ${want} here yet.</p></section>`);
+  }
   const seg = [["", "All"], ["free", "Free"], ["paid", "Paid"]].map(([v, l]) => `<a href="/courses${v ? "?price=" + v : ""}" data-filter="${v || "all"}"${want === v ? ' aria-current="true"' : ""}>${l}</a>`).join("");
-  const jump = TRACKS.map((t, i) => `<a href="#track-${t.id}"><span class="micro">${two(i + 1)}</span> ${esc(t.title)}</a>`).join("");
+  const jump = TRACKS.map((t, i) => `<a href="#track-${t.id}"><span class="micro">${two(i + 1)}</span> ${esc(t.title)}</a>`).join("") + (guides.length ? `<a href="#guides"><span class="micro">${two(TRACKS.length + 1)}</span> Guides</a>` : "");
   const body = `<section class="ch ch--void cat-hero"><div class="stage-grid" aria-hidden="true"></div><div class="wrap cat-hero-in"><div><p class="micro coord"><span>The catalogue</span><span>Zionstand Academy</span></p><h1 class="t-display">Courses, <em>by track</em>.</h1><p class="lead">Free and paid courses in ${TRACKS.length} tracks that follow Zionstand's own practice, from AI and automation to infrastructure, managed IT, security, data and digital transformation.</p></div>
 <dl class="cat-tele"><div><dt>Tracks</dt><dd>${two(TRACKS.length)}</dd></div><div><dt>Courses</dt><dd>${two(totalN)}</dd></div><div><dt>Open now</dt><dd>${two(live.length)}</dd></div><div><dt>Free</dt><dd>${two(freeCount)}</dd></div></dl></div></section>
 <div class="filterbar" data-filterbar><div class="wrap filterbar-in"><nav class="seg" aria-label="Filter by price">${seg}</nav><nav class="jump" aria-label="Jump to a track">${jump}</nav></div></div>
@@ -113,8 +119,8 @@ ${pubsShown.length ? `<ul class="shelf">${pubsShown.map(pubCard).join("")}</ul>`
 }
 
 export async function sitemap(env, origin) {
-  const live = await published(env);
-  const urls = ["/", "/courses", "/workshop", ...live.map((c) => `/courses/${c.slug}`), "/events", ...(await upcomingForSitemap(env)), "/terms", "/privacy", "/refunds"];
+  const live = [...(await published(env)), ...(await published(env, "guide"))];
+  const urls = ["/", "/courses", "/workshop", ...live.map(itemPath), "/events", ...(await upcomingForSitemap(env)), "/terms", "/privacy", "/refunds"];
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${esc(origin + u)}</loc></url>`).join("")}</urlset>`;
   return new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" } });
 }

@@ -193,7 +193,7 @@ const weekStart = (s) => { const d = new Date(parseUtc(s) + LAGOS_MS); const day
 
 export async function funnelPage(env, ctx, subnav, url) {
   const p = plan(env);
-  const { results: courses } = await env.DB.prepare("SELECT id, slug, title FROM courses ORDER BY position, id").all();
+  const { results: courses } = await env.DB.prepare("SELECT id, slug, title FROM courses WHERE kind = 'course' ORDER BY position, id").all();
   const want = parseInt(url.searchParams.get("course") || "", 10);
   const c = courses.find((x) => x.id === want) || courses.find((x) => x.slug === p.slug) || courses[0];
   const staffToo = url.searchParams.get("staff") === "1";

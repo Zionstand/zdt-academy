@@ -6,6 +6,7 @@ import { esc, redirect } from "../shared/html.js";
 import * as A from "../shared/auth.js";
 import { render, csrf, ngn, pageArgs, searchBox, pager } from "./ui.js";
 import { sendTemplate, siteUrl } from "./mail.js";
+import { guideReady, itemPath } from "./guides.js";
 
 // Hosts a checkout form may redirect to (the CSP form-action list also governs the redirect after submit).
 export const payFormHosts = (env) => (payEnabled(env) ? "https://checkout.paystack.com" + (/^http:\/\/localhost/.test(env.PAYSTACK_API || "") ? " " + new URL(env.PAYSTACK_API).origin : "") : "");
@@ -47,24 +48,25 @@ async function paystack(env, method, path, body) {
 
 // ---------- checkout ----------
 export function payCta(env, ctx, c) {
-  const next = encodeURIComponent("/courses/" + c.slug);
+  const next = encodeURIComponent(itemPath(c)), guide = c.kind === "guide";
   if (!payEnabled(env)) {
-    return `<p class="price" style="margin-bottom:10px">${ngn(c.price_ngn)}</p><a class="btn" href="https://zionstand.com/contact/">Request access</a><p class="small muted" style="margin-top:8px">Online payment is being set up. For now we enrol you after a quick conversation.${ctx.session ? "" : " <a href='/signup'>Create a free account</a> first so we can add you."}</p>`;
+    return `<p class="price" style="margin-bottom:10px">${ngn(c.price_ngn)}</p><a class="btn" href="https://zionstand.com/contact/">Request access</a><p class="small muted" style="margin-top:8px">Online payment is being set up. For now we ${guide ? "send you the guide" : "enrol you"} after a quick conversation.${ctx.session ? "" : " <a href='/signup'>Create a free account</a> first so we can add you."}</p>`;
   }
   if (!ctx.session) {
-    return `<p class="price" style="margin-bottom:10px">${ngn(c.price_ngn)}</p><a class="btn" href="/signup?next=${next}">Sign up to enrol</a><p class="small muted" style="margin-top:8px">Already have an account? <a href="/login?next=${next}">Log in</a></p>`;
+    return `<p class="price" style="margin-bottom:10px">${ngn(c.price_ngn)}</p><a class="btn" href="/signup?next=${next}">Sign up to ${guide ? "buy" : "enrol"}</a><p class="small muted" style="margin-top:8px">Already have an account? <a href="/login?next=${next}">Log in</a></p>`;
   }
-  return `<p class="price" style="margin-bottom:10px">${ngn(c.price_ngn)}</p><form method="post" action="/courses/${esc(c.slug)}/checkout">${csrf(ctx.session)}<button class="btn" type="submit">Enrol for ${ngn(c.price_ngn)}</button></form><p class="small muted" style="margin-top:8px">Secure payment by Paystack: card, bank transfer or USSD. Access opens as soon as payment is confirmed.</p>`;
+  return `<p class="price" style="margin-bottom:10px">${ngn(c.price_ngn)}</p><form method="post" action="/courses/${esc(c.slug)}/checkout">${csrf(ctx.session)}<button class="btn" type="submit">${guide ? "Buy" : "Enrol"} for ${ngn(c.price_ngn)}</button></form><p class="small muted" style="margin-top:8px">Secure payment by Paystack: card, bank transfer or USSD. ${guide ? "Your download" : "Access"} opens as soon as payment is confirmed.</p>`;
 }
 
 export async function checkout(request, env, ctx, slug) {
-  const c = await env.DB.prepare("SELECT id, slug, title, price_ngn FROM courses WHERE slug = ? AND status = 'published'").bind(slug).first();
+  const c = await env.DB.prepare("SELECT id, slug, title, price_ngn, kind FROM courses WHERE slug = ? AND status = 'published'").bind(slug).first();
   if (!c) return redirect("/");
-  const back = (m) => redirect(`/courses/${slug}?err=${encodeURIComponent(m)}`);
-  if (c.price_ngn <= 0) return redirect(`/courses/${slug}`);
+  const back = (m) => redirect(`${itemPath(c)}?err=${encodeURIComponent(m)}`);
+  if (c.price_ngn <= 0) return redirect(itemPath(c));
   if (!payEnabled(env)) return back("Online payment is not available yet. Please request access instead.");
   const uid = ctx.session.user.id;
-  if (await env.DB.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ?").bind(uid, c.id).first()) return redirect(`/courses/${slug}`);
+  if (await env.DB.prepare("SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ?").bind(uid, c.id).first()) return redirect(itemPath(c));
+  if (c.kind === "guide" && !(await guideReady(env, c.id))) return back("This guide is not ready to download yet, so you cannot buy it today. You have not been charged.");
   if (await A.rateLimited(env.DB, "co:" + uid, 12, 3600)) return back("Too many payment attempts. Please try again in an hour.");
   await A.recordFailure(env.DB, "co:" + uid);
 
@@ -75,7 +77,7 @@ export async function checkout(request, env, ctx, slug) {
     const data = await paystack(env, "POST", "/transaction/initialize", {
       email: ctx.session.user.email, amount, currency: "NGN", reference,
       callback_url: `${new URL(request.url).origin}/payment/callback`,
-      metadata: { course: c.slug, user_id: uid, cancel_action: `${new URL(request.url).origin}/courses/${c.slug}` },
+      metadata: { course: c.slug, user_id: uid, cancel_action: `${new URL(request.url).origin}${itemPath(c)}` },
     });
     const allowLocal = /^http:\/\/localhost/.test(env.PAYSTACK_API || "");
     const authUrl = String(data.authorization_url || "");
@@ -132,8 +134,12 @@ export async function fulfil(env, reference, tx) {
     return { result: "already", order: { ...o, status: "paid" } };
   }
   await audit(env, o.user_id, "payment_received", `${reference} ${o.amount_kobo / 100} NGN ${o.course_title}`);
-  const u = await env.DB.prepare("SELECT u.id, u.email, u.name, c.slug FROM users u JOIN courses c ON c.id = ? WHERE u.id = ?").bind(o.course_id, o.user_id).first();
-  if (u) await sendTemplate(env, "payment", u, { course: o.course_title, amount: ngn(Math.round(o.amount_kobo / 100)), reference, link: `${siteUrl(env)}/courses/${u.slug}` }, { dedupe: `payment:${reference}` });
+  const u = await env.DB.prepare("SELECT u.id, u.email, u.name, c.slug, c.kind FROM users u JOIN courses c ON c.id = ? WHERE u.id = ?").bind(o.course_id, o.user_id).first();
+  if (u) {
+    const amount = ngn(Math.round(o.amount_kobo / 100)), link = siteUrl(env) + itemPath(u), opts = { dedupe: `payment:${reference}` };
+    if (u.kind === "guide") await sendTemplate(env, "guide_ready", u, { guide: o.course_title, receipt: `We have received your payment of **${amount}** (reference ${reference}).`, link }, opts);
+    else await sendTemplate(env, "payment", u, { course: o.course_title, amount, reference, link }, opts);
+  }
   return { result: "paid", order: o };
 }
 
@@ -145,9 +151,9 @@ export async function callback(env, ctx, url, request = null) {
   const page = (title, msg, link, linkText, extra = "") =>
     render({ ...ctx, session: ctx.session, title: `${title} | Zionstand Academy`, robots: "noindex", body: `<section class="section"><div class="wrap" style="max-width:560px;text-align:center"><h1 style="font-size:2rem">${esc(title)}</h1><p class="muted" style="margin:12px 0 22px">${msg}</p><a class="btn" href="${esc(link)}">${esc(linkText)}</a>${extra}</div></section>`, status: 200 });
   if (!/^zs_[\w-]{10,60}$/.test(ref) || !payEnabled(env)) return page("Payment", "We could not find that payment.", "/", "Browse courses");
-  const o = await env.DB.prepare("SELECT o.status, o.note, o.amount_kobo, o.course_title, c.slug FROM orders o LEFT JOIN courses c ON c.id = o.course_id WHERE o.reference = ?").bind(ref).first();
+  const o = await env.DB.prepare("SELECT o.status, o.note, o.amount_kobo, o.course_title, c.slug, c.kind FROM orders o LEFT JOIN courses c ON c.id = o.course_id WHERE o.reference = ?").bind(ref).first();
   if (!o) return page("Payment", "We could not find that payment.", "/", "Browse courses");
-  const course = o.slug ? `/courses/${o.slug}` : "/dashboard";
+  const guide = o.kind === "guide", course = o.slug ? itemPath(o) : "/dashboard", backTo = guide ? "Back to the guide" : "Back to the course";
   const refresh = `<meta http-equiv="refresh" content="3;url=${esc(course)}">`;
   let outcome;
   if (await isOrderRefunded(env, ref, o.amount_kobo, o.note)) {
@@ -156,18 +162,18 @@ export async function callback(env, ctx, url, request = null) {
     outcome = { result: "already" };
   } else {
     const rlKey = request ? `cb:${A.clientIp(request)}` : "";
-    if (rlKey && (await A.rateLimited(env.DB, rlKey, 20, 3600))) return page("Confirming your payment", "Too many status checks right now. Your access opens automatically once your bank confirms.", course, "Back to the course");
+    if (rlKey && (await A.rateLimited(env.DB, rlKey, 20, 3600))) return page("Confirming your payment", "Too many status checks right now. Your access opens automatically once your bank confirms.", course, backTo);
     if (rlKey) await A.recordFailure(env.DB, rlKey);
     try { outcome = await fulfil(env, ref, await paystack(env, "GET", `/transaction/verify/${encodeURIComponent(ref)}`)); }
     catch (e) { console.error("verify failed", e?.message); outcome = { result: "pending" }; }
   }
-  if (outcome.result === "refunded") return page("Payment refunded", `Payment <b>${esc(ref)}</b> has been refunded and no longer grants access to ${esc(o.course_title)}.`, course, "Back to the course");
+  if (outcome.result === "refunded") return page("Payment refunded", `Payment <b>${esc(ref)}</b> has been refunded and no longer grants access to ${esc(o.course_title)}.`, course, backTo);
   if (outcome.result === "paid" || outcome.result === "already") {
-    return addRefresh(refresh)(page("Payment received", `You now have access to <b>${esc(o.course_title)}</b>. Taking you to the course.`, course, "Start learning"));
+    return addRefresh(refresh)(page("Payment received", `You now have access to <b>${esc(o.course_title)}</b>. Taking you to ${guide ? "your download" : "the course"}.`, course, guide ? "Get your download" : "Start learning"));
   }
-  if (outcome.result === "failed") return page("Payment not completed", "The payment was not completed and you have not been charged. You can try again.", course, "Back to the course");
+  if (outcome.result === "failed") return page("Payment not completed", "The payment was not completed and you have not been charged. You can try again.", course, backTo);
   if (outcome.result === "mismatch") return page("We are checking your payment", "Something about this payment needs a quick manual check. Please contact us and quote this reference: <b>" + esc(ref) + "</b>.", "https://zionstand.com/contact/", "Contact us");
-  return page("Confirming your payment", "We have not received confirmation yet. If you completed the payment, your access opens automatically once your bank confirms, usually within a minute, and you do not need to pay again. If you did not pay, you can go back and try again.", course, "Back to the course", ` <p style="margin-top:16px"><a href="/dashboard">Go to My learning</a></p>`);
+  return page("Confirming your payment", "We have not received confirmation yet. If you completed the payment, your access opens automatically once your bank confirms, usually within a minute, and you do not need to pay again. If you did not pay, you can go back and try again.", course, backTo, ` <p style="margin-top:16px"><a href="/dashboard">Go to My learning</a></p>`);
 }
 const addRefresh = (tag) => async (res) => new Response((await res.text()).replace("</head>", `${tag}</head>`), res);
 
@@ -262,7 +268,7 @@ export async function myOrders(env, ctx) {
   await ensureRefundsTable(env);
   const { results } = await env.DB.prepare(`SELECT reference, course_title, amount_kobo, status, created_at, paid_at, ${REFUNDED_KOBO} AS refunded_kobo FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 50`).bind(ctx.session.user.id).all();
   const rows = results.map((o) => `<tr><td>${esc(o.course_title)}</td><td>${ngn(o.amount_kobo / 100)}</td><td>${statusCell(o)}</td><td class="small">${esc((o.paid_at || o.created_at).slice(0, 16))}</td><td class="mono">${esc(o.reference)}</td></tr>`).join("");
-  return render({ ...ctx, title: "My payments | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap"><h1 style="font-size:2rem;margin-bottom:16px">My payments</h1><table><tr><th>Course</th><th>Amount</th><th>Status</th><th>Date (UTC)</th><th>Reference</th></tr>${rows || '<tr><td colspan="5" class="muted">No payments yet.</td></tr>'}</table><p class="small muted" style="margin-top:14px">Quote the reference if you ever need help with a payment: <a href="https://zionstand.com/contact/">contact us</a>.</p></div></section>` });
+  return render({ ...ctx, title: "My payments | Zionstand Academy", robots: "noindex", body: `<section class="section"><div class="wrap"><h1 style="font-size:2rem;margin-bottom:16px">My payments</h1><table><tr><th>Item</th><th>Amount</th><th>Status</th><th>Date (UTC)</th><th>Reference</th></tr>${rows || '<tr><td colspan="5" class="muted">No payments yet.</td></tr>'}</table><p class="small muted" style="margin-top:14px">Quote the reference if you ever need help with a payment: <a href="https://zionstand.com/contact/">contact us</a>.</p></div></section>` });
 }
 
 export async function adminOrders(env, ctx, subnav, url = null) {

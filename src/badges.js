@@ -156,7 +156,7 @@ export async function publicProfile(env, ctx, code) {
 export async function adminBadges(env, ctx, subnav, url) {
   const [{ results }, courses] = await Promise.all([
     env.DB.prepare("SELECT b.*, (SELECT COUNT(*) FROM user_badges ub WHERE ub.badge_code = b.code) AS n, c.title AS course_title FROM badges b LEFT JOIN courses c ON c.id = b.course_id ORDER BY b.active DESC, b.position, b.code").all(),
-    env.DB.prepare("SELECT id, title FROM courses ORDER BY position, id").all(),
+    env.DB.prepare("SELECT id, title FROM courses WHERE kind = 'course' ORDER BY position, id").all(),
   ]);
   const edit = url.searchParams.get("edit") ? results.find((b) => b.code === url.searchParams.get("edit")) : null;
   const b = edit || { code: "", name: "", description: "", icon: "star", color: "#cf2634", rule: "manual", threshold: 1, course_id: null, active: 1, position: results.length + 1 };
