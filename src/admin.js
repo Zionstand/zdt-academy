@@ -13,6 +13,7 @@ import { workshopAdmin, workshopCsv } from "./workshop.js";
 import * as EV from "./events.js";
 import * as F from "./files.js";
 import * as N from "./nudges.js";
+import * as T from "./aitutor.js";
 import * as FB from "./feedback.js";
 
 const back = (path, ok, err) => redirect(`${path}?${ok ? "ok=" + encodeURIComponent(ok) : "err=" + encodeURIComponent(err)}`);
@@ -243,8 +244,8 @@ export async function cfAccessOk(request, env) {
 
 // Instructors build and teach courses. Anything that deletes in bulk, touches money, or exports personal data
 // in bulk is for admins only.
-const ADMIN_ONLY_POST = new Set(["/admin/courses/delete", "/admin/events/delete", "/admin/funnel/guide", "/admin/unenroll"]);
-const ADMIN_ONLY_GET = [/^\/admin\/students$/, /^\/admin\/orders$/, /^\/admin\/workshop(\.csv)?$/, /\.csv$/];
+const ADMIN_ONLY_POST = new Set(["/admin/courses/delete", "/admin/events/delete", "/admin/funnel/guide", "/admin/unenroll", "/admin/ai/pause"]);
+const ADMIN_ONLY_GET = [/^\/admin\/students$/, /^\/admin\/orders$/, /^\/admin\/workshop(\.csv)?$/, /^\/admin\/ai$/, /\.csv$/];
 
 async function courseLockedForInstructor(env, courseId) {
   const r = await env.DB.prepare("SELECT c.status, (SELECT COUNT(*) FROM enrollments e WHERE e.course_id = c.id) AS enr, (SELECT COUNT(*) FROM certificates ce WHERE ce.course_id = c.id) AS certs FROM courses c WHERE c.id = ?").bind(courseId).first();
@@ -336,6 +337,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
     if (path === "/admin/files/update") return F.update(env, ctx, f);
     if (path === "/admin/modules/checkpoint") return L.moduleCheckpointSave(env, ctx, f);
     if (path === "/admin/reviews/save") return L.reviewSave(env, ctx, f);
+    if (path === "/admin/ai/pause") return T.adminPause(env, ctx, f);
     if (path === "/admin/badges/award") return BG.adminBadgeAward(env, ctx, f);
     if (role !== "admin") return notFound(ctx);
     if (path === "/admin/feedback/save") return FB.adminFeedbackSave(env, ctx, f);
@@ -367,6 +369,7 @@ export async function handleAdmin(request, env, ctx, url, path, f) {
   if ((mm = path.match(/^\/admin\/courses\/(\d+)\/progress$/))) return (await L.courseProgress(env, ctx, nav, Number(mm[1]))) || notFound(ctx);
   if ((mm = path.match(/^\/admin\/courses\/(\d+)\/progress\.csv$/))) return L.courseProgressCsv(env, Number(mm[1]));
   if (path === "/admin/funnel") return N.funnelPage(env, ctx, nav, url);
+  if (path === "/admin/ai") return T.adminPage(env, ctx, nav);
   if (path === "/admin/progress") return L.progressIndex(env, ctx, nav);
   if (path === "/admin/reviews") return L.reviewQueue(env, ctx, nav, url);
   if (path === "/admin/events") return EV.adminEvents(env, ctx, nav, url);
