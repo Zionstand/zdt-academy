@@ -6,7 +6,8 @@ import { ASSET_V } from "./asset-version.js";
 import { MARK, ARROW } from "./art.js";
 import { LAUNCH, WORKSHOP, workshopOn } from "../catalog.js";
 
-export const FONTS = "https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Manrope:wght@700;800&display=swap";
+// The two font files every page needs, preloaded so text does not wait or shift (declared in public/assets/tokens.css).
+const FONT_FILES = ["font-dm-sans-v17-latin.woff2", "font-manrope-v23-latin.woff2"];
 const CSS_FILES = ["tokens", "base", "editorial", "motion"];
 const asset = (f) => `/assets/${f}?v=${ASSET_V}`;
 
@@ -16,7 +17,8 @@ const BOOT = "(function(){var h=document.documentElement;h.className=h.className
 export function head({ title, desc, robots, og, n, extraCss }) {
   return `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>${esc(title)}</title><meta name="description" content="${esc(desc)}">${robots ? `<meta name="robots" content="${robots}">` : ""}<meta name="theme-color" content="#151512">`
     + (og ? `<meta property="og:type" content="website"><meta property="og:site_name" content="Zionstand Academy"><meta property="og:title" content="${esc(og.title)}"><meta property="og:description" content="${esc(og.desc)}"><meta property="og:url" content="${esc(og.url)}"><meta property="og:image" content="${esc(og.image || "https://zionstand.com/assets/brand/logo.png")}">` : "")
-    + `<link rel="icon" href="https://zionstand.com/assets/brand/icon.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS}">`
+    + `<link rel="icon" href="https://zionstand.com/assets/brand/icon.png">`
+    + FONT_FILES.map((f) => `<link rel="preload" href="/assets/${f}" as="font" type="font/woff2" crossorigin>`).join("")
     + CSS_FILES.map((f) => `<link rel="stylesheet" href="${asset(f + ".css")}">`).join("")
     + `<script nonce="${n}">${BOOT}</script><script src="${asset("app.js")}" nonce="${n}" defer></script><script src="${asset("motion.js")}" nonce="${n}" defer></script>`
     + (extraCss ? `<style>${extraCss}</style>` : "");

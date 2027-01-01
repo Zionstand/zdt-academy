@@ -76,7 +76,7 @@ textarea{min-height:110px;resize:vertical}textarea.md{min-height:360px;font:13.5
 .foot{background:var(--void);color:var(--on-d-2);padding:var(--s9) 0 var(--s6);font-size:.9rem;margin-top:0}
 .foot a{color:var(--on-d-2);text-decoration:none}.foot a:hover{color:#fff}
 .foot-grid{display:grid;grid-template-columns:1.6fr 1fr 1fr 1fr;gap:var(--s7) var(--s6);padding-bottom:var(--s8);border-bottom:1px solid var(--hair-d)}
-.foot-brand p{max-width:34ch;margin-top:var(--s4);color:var(--on-d-3)}
+.foot-brand p{max-width:34ch;margin-top:var(--s4);color:var(--on-d-3)}.foot-brand p a{text-decoration:underline;text-underline-offset:3px}
 .foot h2{font:500 var(--text-micro)/1 var(--f-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--on-d-3);margin-bottom:var(--s5)}
 .foot ul{list-style:none;padding:0;display:grid;gap:12px}
 .foot-base a{display:inline-flex;vertical-align:middle;margin-left:8px}.foot-base{display:flex;justify-content:space-between;gap:var(--s4);flex-wrap:wrap;padding-top:var(--s5);font:400 .72rem/1.5 var(--f-mono);letter-spacing:.06em;color:var(--on-d-3)}
