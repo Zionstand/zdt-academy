@@ -321,6 +321,12 @@ test("9. redesign: assets are versioned and cached, pages keep the strict script
     const n = (script.match(/nonce-([A-Za-z0-9]+)/) || [])[1];
     for (const tag of html.match(/<script\b[^>]*>/g) || []) assert.ok(tag.includes(`nonce="${n}"`), `${p} every script carries the nonce: ${tag}`);
   }
+  // Fonts come from the academy itself: each preloaded file is the one tokens.css declares, and it loads.
+  const home = await (await get("/")).text(), tokens = await (await fetch(B + `/assets/tokens.css?v=${ASSET_V}`)).text();
+  assert.ok(!/fonts\.(googleapis|gstatic)\.com/.test(home + tokens), "no request to Google Fonts");
+  const fonts = [...home.matchAll(/rel="preload" href="\/assets\/([^"]+\.woff2)"/g)].map((m) => m[1]);
+  assert.equal(fonts.length, 2);
+  for (const f of fonts) { assert.ok(tokens.includes(`url("${f}")`), `${f} declared in tokens.css`); assert.equal((await fetch(B + "/assets/" + f)).status, 200); }
   const css = await fetch(B + `/assets/editorial.css?v=${ASSET_V}`);
   assert.equal(css.status, 200);
   assert.match(css.headers.get("cache-control") || "", /immutable/);

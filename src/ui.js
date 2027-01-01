@@ -10,7 +10,7 @@ export const nonce = () => btoa(String.fromCharCode(...crypto.getRandomValues(ne
 export { MARK } from "./design/art.js";
 
 export function csp(n, formHosts = "") {
-  return `default-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data:; media-src https:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://iframe.videodelivery.net https://*.cloudflarestream.com; script-src 'nonce-${n}'; connect-src 'self'; form-action 'self'${formHosts ? " " + formHosts : ""}; base-uri 'none'; frame-ancestors 'none'`;
+  return `default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' https: data:; media-src https:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://iframe.videodelivery.net https://*.cloudflarestream.com; script-src 'nonce-${n}'; connect-src 'self'; form-action 'self'${formHosts ? " " + formHosts : ""}; base-uri 'none'; frame-ancestors 'none'`;
 }
 
 export const csrf = (s) => `<input type="hidden" name="_csrf" value="${esc(s.csrf)}">`;
